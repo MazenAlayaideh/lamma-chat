@@ -1,17 +1,75 @@
 import os
 import tempfile
 
-# Tests use their own throwaway database, never your real chat.db.
+# Tests use their own throwaway database, never your real lamma.db.
 # This must be set BEFORE the app is imported.
 os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "test.db")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlmodel import Session, SQLModel  # noqa: E402
 
+from app import auth  # noqa: E402
+from app.database import engine  # noqa: E402
 from app.main import app  # noqa: E402
+
+PASSWORD = "olive-tiger-4821"
+
+
+@pytest.fixture(autouse=True)
+def fresh_database():
+    """Every test starts with empty tables and no login lockouts."""
+    SQLModel.metadata.drop_all(engine)
+    SQLModel.metadata.create_all(engine)
+    auth.login_limiter.failures.clear()
+    yield
+
+
+def make_user(username: str, display_name: str, password: str = PASSWORD):
+    with Session(engine) as db:
+        return auth.create_user(db, username, display_name, password)
+
+
+def login(client: TestClient, username: str, password: str = PASSWORD):
+    return client.post("/api/login", json={"username": username, "password": password})
 
 
 @pytest.fixture
 def client():
-    with TestClient(app) as c:  # "with" runs startup, which creates the tables
+    """The test server. One per test, so all WebSockets share one event loop."""
+    with TestClient(app) as c:
         yield c
+
+
+class Browser:
+    """One logged-in person. Shares the test client but sends their own login cookie."""
+
+    def __init__(self, client: TestClient, token: str) -> None:
+        self.client = client
+        self.headers = {"cookie": f"{auth.SESSION_COOKIE}={token}"}
+
+    def get(self, url: str, **kwargs):
+        return self.client.get(url, headers=self.headers, **kwargs)
+
+    def post(self, url: str, **kwargs):
+        return self.client.post(url, headers=self.headers, **kwargs)
+
+    def websocket(self, extra_headers: dict | None = None):
+        return self.client.websocket_connect("/ws", headers={**self.headers, **(extra_headers or {})})
+
+
+def logged_in(client: TestClient, username: str, display_name: str) -> Browser:
+    user = make_user(username, display_name)
+    with Session(engine) as db:
+        token = auth.start_session(db, user)
+    return Browser(client, token)
+
+
+@pytest.fixture
+def mazen(client) -> Browser:
+    return logged_in(client, "mazen", "Mazen")
+
+
+@pytest.fixture
+def mama(client) -> Browser:
+    return logged_in(client, "mama", "Mama")

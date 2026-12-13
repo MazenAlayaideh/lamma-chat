@@ -1,0 +1,26 @@
+"""Simple English words for auto-made passwords (easy to type on a phone)."""
+
+WORDS = [
+    "apple", "bread", "river", "tiger", "olive", "lemon", "cloud", "stone", "grape",
+    "honey", "mango", "peach", "maple", "cedar", "pine", "eagle", "falcon", "horse",
+    "camel", "zebra", "panda", "koala", "otter", "whale", "shark", "dolphin", "rabbit",
+    "fox", "wolf", "bear", "lion", "owl", "hawk", "swan", "duck", "goose", "robin",
+    "parrot", "turtle", "frog", "snail", "spider", "bee", "ant", "moth", "sun", "moon",
+    "star", "comet", "planet", "rocket", "orbit", "galaxy", "meteor", "storm", "rain",
+    "snow", "wind", "thunder", "rainbow", "desert", "ocean", "island", "valley", "forest",
+    "meadow", "canyon", "beach", "harbor", "lake", "pond", "hill", "mountain", "field",
+    "garden", "red", "blue", "green", "yellow", "purple", "orange", "silver", "golden",
+    "amber", "coral", "pearl", "ruby", "jade", "ivory", "copper", "happy", "brave", "calm",
+    "clever", "gentle", "lucky", "quick", "quiet", "proud", "smart", "sunny", "swift",
+    "warm", "wise", "bold", "coffee", "tea", "sugar", "salt", "pepper", "mint", "cumin",
+    "saffron", "falafel", "hummus", "kunafa", "date", "fig", "almond", "walnut", "chair",
+    "table", "lamp", "candle", "pillow", "blanket", "window", "door", "ladder", "bridge",
+    "tower", "castle", "tent", "cabin", "guitar", "piano", "drum", "violin", "flute",
+    "trumpet", "song", "dance", "story", "poem", "riddle", "puzzle", "chess", "kite",
+    "ball", "bike", "train", "boat", "plane", "truck", "wagon", "sled", "canoe", "yacht",
+    "scooter", "book", "pencil", "paper", "letter", "stamp", "map", "compass", "clock",
+    "watch", "camera", "phone", "radio", "north", "south", "east", "west", "spring",
+    "summer", "autumn", "winter", "morning", "evening", "night", "cookie", "muffin",
+    "waffle", "pancake", "noodle", "pizza", "burger", "taco", "salad", "soup", "cheese",
+    "butter",
+]

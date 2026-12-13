@@ -12,7 +12,8 @@ Mazen's browser                  Server (FastAPI)                 Mama's browser
      |  <------- broadcast message #42 -------- | ------ message #42 --> |
 ```
 
-Opening the page: the browser opens a WebSocket, then asks the REST API for the newest
+Opening the page: the server checks the login cookie (no cookie → login page). The browser
+opens a WebSocket (the cookie goes along automatically), then asks the REST API for the newest
 50 messages. From then on, new messages are pushed through the WebSocket.
 
 ## 1. Why WebSockets?
@@ -35,7 +36,7 @@ Each one does the job it's good at:
 - **REST** = fetching data on request ("give me the last 50 messages").
 
 History is a normal request/response job. Doing it over REST keeps the WebSocket simple,
-and the endpoint can be tested and cached like any other API. Login will also be REST (step 3).
+and the endpoint can be tested like any other API. Login is REST too.
 
 ## 3. Why FastAPI?
 
@@ -77,27 +78,74 @@ FastAPI runs WebSocket handlers on one event loop shared by all users. Saving to
 is a blocking call, so it runs with `run_in_threadpool`, and one slow save doesn't freeze
 everyone else's chat.
 
-## 8. Security so far
+## 8. Login and accounts
 
-- Messages are shown with `textContent`, never `innerHTML`. If someone sends
-  `<script>...</script>`, it shows up as text and doesn't run (prevents **XSS**).
-- Input limits: names up to 30 characters, messages up to 2000.
-- Database queries go through SQLModel, which uses parameters, so there's no SQL injection.
-- `.gitignore` keeps the database (real family messages) and `.env` (secrets) off GitHub.
-- **Not done yet:** anyone who can reach the server can join under any name.
-  That's acceptable only because it runs on my own computer for now. Login comes before deploying.
+**Invite-only.** There's no sign-up page. I create accounts with `manage.py`, so strangers can't
+register, and there's one less page to attack.
 
-## 9. Testing
+**Passwords are hashed with Argon2** (argon2-cffi). Only a one-way hash is stored, never the password.
+Argon2 is slow and memory-hungry on purpose, so even if the database leaked, guessing passwords
+would be very expensive. It won the Password Hashing Competition and is OWASP's first choice.
+Fast hashes like SHA-256 are wrong for passwords because attackers can try billions per second.
+
+**Auto-made passwords** like `kunafa-silver-1884`: easy to type on a phone and much harder to guess
+than "123". Custom passwords must be 8+ characters.
+
+**Sessions in the database, not JWT.** Logging in creates a random token (`secrets.token_urlsafe`).
+The browser keeps it in a cookie, and the database keeps only its SHA-256 hash. Why not JWT?
+A JWT can't be cancelled before it expires. With database sessions, logout and "reset password"
+end the session immediately. The cost (one database lookup per request) is nothing at this size.
+The token is hashed with SHA-256, not Argon2: it's already 256 bits of randomness, so it can't be
+guessed, and the hash only matters if the database leaks.
+
+**The cookie:**
+- `HttpOnly`: JavaScript can't read it, so even an XSS bug couldn't steal the login.
+- `SameSite=Lax`: other websites can't make the browser send it with their requests (stops CSRF).
+- `Secure` (turned on in production): only sent over HTTPS.
+- Why a cookie and not a token in JavaScript? Browsers can't add custom headers to a WebSocket
+  connection, but they do send cookies. A cookie protects both REST and the WebSocket the same way.
+
+**WebSocket checks:** the connection is refused (close code 1008) without a valid session, or if the
+`Origin` header is a different website. That stops **Cross-Site WebSocket Hijacking**, where an evil
+page opens a WebSocket to Lamma using the visitor's cookie.
+
+**Brute-force protection:** after 5 wrong passwords for a username, that username is blocked for
+15 minutes (HTTP 429). That's about 480 guesses a day, which is hopeless against an auto-made password.
+
+**No hints for attackers:** a wrong username and a wrong password get the exact same answer, and
+an unknown username still runs a (dummy) Argon2 check, so the response time doesn't reveal which
+usernames exist (prevents **user enumeration**).
+
+**No caching** of pages (`Cache-Control: no-store`), so after logout the back button can't show the chat.
+
+## 9. Security summary
+
+- **XSS:** messages are shown with `textContent`, never `innerHTML`, so `<script>` shows up as text.
+- **SQL injection:** queries go through SQLModel, which uses parameters.
+- **Passwords:** Argon2 hashes, minimum length, rate-limited login.
+- **Sessions:** HttpOnly + SameSite cookie, tokens hashed in the database, can be revoked instantly.
+- **WebSocket:** login and same-origin required.
+- **Input limits:** usernames 2–30 characters, messages up to 2000.
+- **Secrets stay off GitHub:** `.gitignore` covers the database (real family messages) and `.env`.
+
+## 10. Testing
 
 `pytest` with FastAPI's `TestClient`, which can open real WebSocket connections in tests.
-Tests use a throwaway database and cover: messages reaching everyone, saving, catch-up
-after reconnect, bad input, and messages surviving a restart.
+Each test starts with an empty throwaway database. 20 tests cover chat (messages reaching
+everyone, saving, catch-up after reconnect, bad input, surviving a restart) and security (pages
+locked without login, WebSocket rejected without login or from another website, hashed passwords,
+identical errors, rate limiting, logout, password reset ending sessions).
 
-## 10. Known limits and what I'd do at scale
+One lesson: all WebSockets in a test must share one `TestClient`. Each client runs its own event
+loop, and a broadcast can't cross between loops, so a test with two clients just hangs.
+
+## 11. Known limits and what I'd do at scale
 
 | Limit now | Why it's fine for now | What I'd do with many users |
 |---|---|---|
 | Connected users are tracked in the server's memory | One server is plenty for a family | Run several servers and share messages between them with **Redis pub/sub** |
+| Login limiter lives in memory, per username | Resets on restart, which is acceptable for a family app | Store it in Redis; also limit per IP, so one person can't lock out another by guessing their username |
+| Tables are created with `create_all`, which can't change existing tables | The schema is still small | **Alembic** migrations, so the database can be upgraded without losing data |
 | SQLite allows one writer at a time | Low traffic | PostgreSQL (planned) |
-| No login; names can be faked | Only runs locally | Accounts, hashed passwords, tokens (step 3) |
+| A reset password ends sessions, but an already-open WebSocket stays until it reconnects | Rare, and short-lived | Track sockets per user and close them on logout or reset |
 | Messages are readable by whoever runs the server | It's my server | End-to-end encryption (much bigger project) |
