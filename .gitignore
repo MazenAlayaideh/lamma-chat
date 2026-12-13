@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Virtual environment
+.venv/
+venv/
+
+# Local database (your real family messages - never upload this)
+*.db
+
+# Secrets (passwords, keys) - never upload these
+.env
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Private interview notes
+INTERVIEW_PREP.md
