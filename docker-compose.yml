@@ -1,0 +1,38 @@
+# Lamma: the app + a PostgreSQL database, started together.
+#
+#   docker compose up --build -d                                   start (in the background)
+#   docker compose exec app python manage.py add-user mama "Mama"  create an account
+#   docker compose logs -f app                                     watch the logs
+#   docker compose down                                            stop (data is kept)
+
+services:
+  db:
+    image: postgres:18-alpine # major version pinned: upgrading PostgreSQL needs a migration
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lamma
+      POSTGRES_DB: lamma
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Missing .env file - copy .env.example to .env}
+    volumes:
+      - db-data:/var/lib/postgresql # PostgreSQL 18+ keeps its data under this folder
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lamma -d lamma"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # No "ports:" on purpose - only the app can reach the database, nothing outside Docker.
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy # wait until PostgreSQL actually accepts connections
+    environment:
+      DATABASE_URL: postgresql+psycopg://lamma:${POSTGRES_PASSWORD}@db:5432/lamma
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    ports:
+      - "127.0.0.1:8000:8000" # only this computer can open it; step 5 puts HTTPS in front
+
+volumes:
+  db-data: # the database lives here and survives "docker compose down"

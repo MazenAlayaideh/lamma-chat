@@ -65,3 +65,7 @@ def test_messages_survive_a_restart(mazen):
     with TestClient(app) as fresh:  # a brand-new app startup reads the same database
         texts = [m["text"] for m in fresh.get("/api/messages", headers=mazen.headers).json()]
     assert "saved in the database" in texts
+
+
+def test_health_check_needs_no_login(client):
+    assert client.get("/api/health").json() == {"status": "ok"}

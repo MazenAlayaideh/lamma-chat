@@ -131,21 +131,51 @@ usernames exist (prevents **user enumeration**).
 ## 10. Testing
 
 `pytest` with FastAPI's `TestClient`, which can open real WebSocket connections in tests.
-Each test starts with an empty throwaway database. 20 tests cover chat (messages reaching
+Each test starts with an empty throwaway database. The same 21 tests pass on SQLite (default) and
+on PostgreSQL (set `TEST_DATABASE_URL`). They cover chat (messages reaching
 everyone, saving, catch-up after reconnect, bad input, surviving a restart) and security (pages
 locked without login, WebSocket rejected without login or from another website, hashed passwords,
-identical errors, rate limiting, logout, password reset ending sessions).
+identical errors, rate limiting, logout, password reset ending sessions), plus the health check.
 
 One lesson: all WebSockets in a test must share one `TestClient`. Each client runs its own event
 loop, and a broadcast can't cross between loops, so a test with two clients just hangs.
 
-## 11. Known limits and what I'd do at scale
+## 11. Docker
+
+`docker compose up` starts two containers: the app and PostgreSQL.
+
+- **Why Docker?** The app runs the same on my Windows PC, a teammate's Mac, and a Linux server.
+  No "works on my machine": Python version, packages and database are all defined in files.
+- **Why PostgreSQL here but SQLite without Docker?** SQLite is perfect for quick development and
+  tests. PostgreSQL is what production uses. The code is identical, only `DATABASE_URL` changes.
+  The tests pass on both.
+- **Layer caching:** the Dockerfile copies `requirements.txt` and installs packages *before* copying
+  the code, so a code change rebuilds in seconds instead of reinstalling everything.
+- **Non-root user:** the app runs as a normal user inside the container, so a break-in gets very little.
+- **Small image:** `python:3.12-slim` base, and `.dockerignore` keeps out `.git`, tests, local
+  databases and `.env`.
+- **Secrets in `.env`, not in code:** the database password lives in `.env` (gitignored).
+  `.env.example` shows what's needed, and Compose refuses to start if the password is missing.
+- **Database not exposed:** PostgreSQL has no published port, so only the app container can reach it.
+  The app's port is bound to `127.0.0.1`, so only this computer can open it until HTTPS is in front.
+- **Start order:** a health check (`pg_isready`) on PostgreSQL, and the app waits until the database
+  is actually ready, not just started.
+- **Health check:** `GET /api/health` checks the app *and* the database. Docker uses it to mark the
+  container unhealthy, and hosting platforms use the same kind of endpoint.
+- **Data survives:** the database lives in a named volume (`db-data`), so `docker compose down` and
+  rebuilds keep the messages. PostgreSQL 18 changed its data folder, so the volume is mounted at
+  `/var/lib/postgresql`. The old `/var/lib/postgresql/data` path would fail on version 18.
+- **Pinned versions:** `postgres:18-alpine`, not `latest`. A surprise major upgrade can break a database.
+- **One app process:** connected users live in the app's memory, so the app runs as a single process.
+  More processes would split the family across processes that can't see each other
+  (the fix at scale is Redis, see below).
+
+## 12. Known limits and what I'd do at scale
 
 | Limit now | Why it's fine for now | What I'd do with many users |
 |---|---|---|
 | Connected users are tracked in the server's memory | One server is plenty for a family | Run several servers and share messages between them with **Redis pub/sub** |
 | Login limiter lives in memory, per username | Resets on restart, which is acceptable for a family app | Store it in Redis; also limit per IP, so one person can't lock out another by guessing their username |
 | Tables are created with `create_all`, which can't change existing tables | The schema is still small | **Alembic** migrations, so the database can be upgraded without losing data |
-| SQLite allows one writer at a time | Low traffic | PostgreSQL (planned) |
 | A reset password ends sessions, but an already-open WebSocket stays until it reconnects | Rare, and short-lived | Track sockets per user and close them on logout or reset |
 | Messages are readable by whoever runs the server | It's my server | End-to-end encryption (much bigger project) |

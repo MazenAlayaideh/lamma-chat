@@ -1,9 +1,12 @@
 import os
 import tempfile
 
-# Tests use their own throwaway database, never your real lamma.db.
-# This must be set BEFORE the app is imported.
-os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "test.db")
+# Tests use their own throwaway database, never your real one. This must be set BEFORE
+# the app is imported. Default: a temporary SQLite file. To test against PostgreSQL,
+# set TEST_DATABASE_URL (every table in that database gets wiped).
+os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL") or (
+    "sqlite:///" + os.path.join(tempfile.mkdtemp(), "test.db")
+)
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

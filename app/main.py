@@ -62,6 +62,15 @@ def login_page(user: User | None = Depends(optional_user)):
     return FileResponse(STATIC_DIR / "login.html", headers=NO_CACHE)
 
 
+# ---------- Health check (for Docker and hosting platforms) ----------
+
+@app.get("/api/health")
+def health(db: Session = Depends(get_session)):
+    """Is the app running, and can it reach the database?"""
+    db.exec(select(User.id).limit(1)).first()
+    return {"status": "ok"}
+
+
 # ---------- REST API: login ----------
 
 class LoginRequest(BaseModel):

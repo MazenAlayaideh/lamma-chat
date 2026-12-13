@@ -1,0 +1,11 @@
+# Keep these out of the Docker image: secrets, local databases, and things it doesn't need.
+.git
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+*.db
+.env
+tests
+INTERVIEW_PREP.md

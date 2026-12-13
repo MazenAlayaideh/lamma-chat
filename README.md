@@ -6,7 +6,7 @@ A real-time chat web app I built so I can talk with my family between **Germany*
 Messages arrive instantly over **WebSockets**, history is loaded through a **REST API**, everything
 is saved in a **database**, and only invited family members can log in.
 
-**Stack:** Python · FastAPI · WebSockets · SQLModel (SQLite → PostgreSQL) · Argon2 · JavaScript · pytest
+**Stack:** Python · FastAPI · WebSockets · PostgreSQL · SQLModel · Argon2 · Docker · JavaScript · pytest
 
 ## Features
 
@@ -32,10 +32,25 @@ static/
   login.html     the login page
 manage.py        create accounts and reset passwords (there's no public sign-up)
 tests/           automated tests (pytest)
+Dockerfile       how the app image is built
+docker-compose.yml   app + PostgreSQL, started together
+.env.example     settings template (copy to .env)
 DESIGN.md        why things are built the way they are
 ```
 
-## Run it locally (Windows PowerShell)
+## Run it with Docker (app + PostgreSQL)
+
+Needs [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+
+```powershell
+copy .env.example .env      # then put a long random password in .env
+docker compose up --build -d
+docker compose exec app python manage.py add-user mazen "Mazen"
+```
+
+Open http://127.0.0.1:8000. Stop with `docker compose down` (the database is kept).
+
+## Run it without Docker (SQLite, for development)
 
 ```powershell
 cd "C:\path\to\project"
@@ -52,6 +67,8 @@ On macOS/Linux, activate with `source .venv/bin/activate` instead.
 
 ## Managing accounts
 
+(With Docker, put `docker compose exec app` in front of each command.)
+
 ```powershell
 python manage.py add-user mama "Mama"                        # auto-made password
 python manage.py add-user baba "Baba" --password "own-pass"  # choose one (8+ characters)
@@ -65,6 +82,9 @@ python manage.py list-users
 pytest
 ```
 
+Tests use a temporary SQLite database. To run them against PostgreSQL instead, set
+`TEST_DATABASE_URL` to an empty test database.
+
 ## API
 
 | Method | Path | What it does |
@@ -76,13 +96,13 @@ pytest
 | GET | `/api/messages?after_id=123` | messages newer than id 123 (catch-up after reconnect) |
 | WS | `/ws` | live connection: send `{"type": "chat", "text": "..."}`, receive new messages |
 
-Everything except login needs the login cookie. Interactive API docs: http://127.0.0.1:8000/docs
+Everything except login and `GET /api/health` needs the login cookie. Interactive API docs: http://127.0.0.1:8000/docs
 
 ## Roadmap
 
 - [x] Live chat with WebSockets
 - [x] Messages saved in a database + catch-up after reconnect
 - [x] Accounts and login so only family can join
-- [ ] Docker + docker-compose (app + PostgreSQL)
+- [x] Docker + docker-compose (app + PostgreSQL)
 - [ ] Deploy online with HTTPS
 - [ ] Extras: who's online, typing indicator, photos
