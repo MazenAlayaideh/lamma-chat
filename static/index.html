@@ -55,6 +55,14 @@
   let buffering = false;   // while catching up, hold live messages here...
   let buffer = [];         // ...then show them afterwards, in order
 
+  // While the page is open, send a tiny "ping" every 4 minutes. Free hosting (Render)
+  // puts the server to sleep after 15 quiet minutes; this keeps it awake while anyone
+  // is using Lamma. It also stops networks from closing a quiet connection.
+  const HEARTBEAT_MS = 4 * 60 * 1000;
+  setInterval(() => {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ping" }));
+  }, HEARTBEAT_MS);
+
   function goToLogin() { location.href = "/login"; }
 
   // ---- Drawing ----

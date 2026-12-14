@@ -65,9 +65,9 @@ def login_page(user: User | None = Depends(optional_user)):
 # ---------- Health check (for Docker and hosting platforms) ----------
 
 @app.get("/api/health")
-def health(db: Session = Depends(get_session)):
-    """Is the app running, and can it reach the database?"""
-    db.exec(select(User.id).limit(1)).first()
+def health():
+    """Is the app running? Deliberately doesn't touch the database: hosting platforms
+    call this every few seconds, and a free database (Neon) must be allowed to sleep."""
     return {"status": "ok"}
 
 
@@ -197,7 +197,7 @@ async def chat(ws: WebSocket):
             except json.JSONDecodeError:
                 continue  # ignore garbage instead of crashing
             if not isinstance(data, dict) or data.get("type") != "chat":
-                continue
+                continue  # includes "ping": the page's keep-awake heartbeat
             text = str(data.get("text", "")).strip()[:2000]
             if not text:
                 continue

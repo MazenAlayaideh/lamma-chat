@@ -160,8 +160,9 @@ loop, and a broadcast can't cross between loops, so a test with two clients just
   The app's port is bound to `127.0.0.1`, so only this computer can open it until HTTPS is in front.
 - **Start order:** a health check (`pg_isready`) on PostgreSQL, and the app waits until the database
   is actually ready, not just started.
-- **Health check:** `GET /api/health` checks the app *and* the database. Docker uses it to mark the
-  container unhealthy, and hosting platforms use the same kind of endpoint.
+- **Health check:** `GET /api/health` answers if the app is running. Docker uses it to mark the
+  container unhealthy, and Render uses it to know a deploy worked. It deliberately doesn't
+  touch the database (see section 12).
 - **Data survives:** the database lives in a named volume (`db-data`), so `docker compose down` and
   rebuilds keep the messages. PostgreSQL 18 changed its data folder, so the volume is mounted at
   `/var/lib/postgresql`. The old `/var/lib/postgresql/data` path would fail on version 18.
@@ -170,7 +171,46 @@ loop, and a broadcast can't cross between loops, so a test with two clients just
   More processes would split the family across processes that can't see each other
   (the fix at scale is Redis, see below).
 
-## 12. Known limits and what I'd do at scale
+## 12. Deployment: $0 a month
+
+**The setup:** the app runs on **Render** (free web service, built from the same Dockerfile) in
+Frankfurt, close to both Germany and Jordan. The database is **Neon** (free serverless PostgreSQL),
+also in Frankfurt. Render handles HTTPS, so the site is `https://` (and `wss://` for the WebSocket)
+without managing certificates.
+
+**Why this combination?**
+- Render's own free PostgreSQL is deleted after 30 days. That's fine for a demo, but this is real
+  family history. Neon's free database doesn't expire.
+- Oracle's "always free" server needs a card, and the free allowance was cut in 2026. Heroku's
+  student credits need a card and current enrolment, and Heroku itself went into maintenance mode
+  in 2026. Render and Neon need no card.
+- Docker kept it portable: the same image runs on my PC, Render, or anywhere else. Leaving Render
+  later means pointing a new host at the same Dockerfile and `DATABASE_URL`.
+
+**Infrastructure as code:** `render.yaml` (a Render Blueprint) describes the service: Docker,
+free plan, region, health check, environment variables. The secret `DATABASE_URL` is marked
+`sync: false`, so it's typed into Render and never stored in git.
+
+**Free-tier trade-offs, and how they're handled:**
+- *Render sleeps after 15 minutes without traffic, and waking takes about a minute.* While anyone
+  has Lamma open, the page sends a tiny `ping` over the WebSocket every 4 minutes. That counts as
+  traffic, so the server stays awake while the family is using it. When everyone has closed it,
+  it may sleep, and the first visit after that is slow. That's the honest cost of $0.
+  (750 free hours a month covers one service running all month.)
+- *Neon's free plan has limited monthly compute hours, and the database sleeps after 5 idle minutes.*
+  So the health check that Render calls every few seconds does **not** query the database.
+  Otherwise Neon could never sleep and would run out of free hours mid-month. Pings don't touch
+  the database either. `pool_pre_ping` re-tests connections, because a sleeping database drops them.
+- *Neon's pooled connection runs through PgBouncer in transaction mode.* psycopg's automatic
+  prepared statements are turned off (`prepare_threshold=None`), so either connection string works.
+  The test suite passes through a real PgBouncer in strict transaction mode.
+- *Render's free plan has no shell,* so accounts are created from my PC by running `manage.py`
+  against the Neon database (set `DATABASE_URL` for one command, then unset it).
+- *The port is chosen by the platform:* the container listens on `$PORT` (Render uses 10000,
+  locally it's 8000).
+- *The cookie is `Secure` in production* (`COOKIE_SECURE=true` in `render.yaml`): only sent over HTTPS.
+
+## 13. Known limits and what I'd do at scale
 
 | Limit now | Why it's fine for now | What I'd do with many users |
 |---|---|---|
@@ -178,4 +218,5 @@ loop, and a broadcast can't cross between loops, so a test with two clients just
 | Login limiter lives in memory, per username | Resets on restart, which is acceptable for a family app | Store it in Redis; also limit per IP, so one person can't lock out another by guessing their username |
 | Tables are created with `create_all`, which can't change existing tables | The schema is still small | **Alembic** migrations, so the database can be upgraded without losing data |
 | A reset password ends sessions, but an already-open WebSocket stays until it reconnects | Rare, and short-lived | Track sockets per user and close them on logout or reset |
+| Free server sleeps when nobody's connected, first visit after that takes about a minute | $0 hosting; heartbeat keeps it awake during use | A paid always-on instance (about $7/month) |
 | Messages are readable by whoever runs the server | It's my server | End-to-end encryption (much bigger project) |

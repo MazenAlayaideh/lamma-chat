@@ -1,0 +1,16 @@
+# Render Blueprint: deploys Lamma for free.
+# On render.com: New > Blueprint > pick this repo > paste DATABASE_URL > Apply.
+services:
+  - type: web
+    name: lamma-chat
+    runtime: docker # builds the Dockerfile in this repo
+    plan: free
+    region: frankfurt # close to both Germany and Jordan
+    branch: main
+    autoDeploy: true # every git push to main redeploys
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL # the Neon connection string - a secret, so it's typed into Render, not stored here
+        sync: false
+      - key: COOKIE_SECURE # the site is HTTPS-only on Render
+        value: "true"

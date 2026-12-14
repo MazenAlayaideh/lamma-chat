@@ -27,7 +27,9 @@ EXPOSE 8000
 
 # Docker checks this every 30s and marks the container unhealthy if it fails.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"
+  CMD python -c "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.getenv('PORT', '8000')}/api/health\", timeout=4)"
 
+# Hosting platforms (like Render) choose the port with the PORT variable; locally it's 8000.
+# "exec" makes the server the main process, so it receives stop signals and shuts down cleanly.
 # One process on purpose: connected users live in this process's memory.
-CMD ["fastapi", "run", "app/main.py", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "exec fastapi run app/main.py --host 0.0.0.0 --port ${PORT:-8000}"]

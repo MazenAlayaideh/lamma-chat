@@ -34,6 +34,7 @@ manage.py        create accounts and reset passwords (there's no public sign-up)
 tests/           automated tests (pytest)
 Dockerfile       how the app image is built
 docker-compose.yml   app + PostgreSQL, started together
+render.yaml      free deployment on Render (infrastructure as code)
 .env.example     settings template (copy to .env)
 DESIGN.md        why things are built the way they are
 ```
@@ -49,6 +50,24 @@ docker compose exec app python manage.py add-user mazen "Mazen"
 ```
 
 Open http://127.0.0.1:8000. Stop with `docker compose down` (the database is kept).
+
+## Deploy for free (Render + Neon)
+
+Lamma runs online at $0: the app on **Render** (free web service, HTTPS included) and the
+database on **Neon** (free PostgreSQL). No credit card needed.
+
+1. **Neon:** create a project (region: Frankfurt) and copy its connection string.
+2. **Accounts:** from your PC, create the family accounts directly in the Neon database:
+   ```powershell
+   $env:DATABASE_URL = "<Neon connection string>"
+   python manage.py add-user mama "Mama"
+   Remove-Item Env:DATABASE_URL
+   ```
+3. **Render:** New → Blueprint → pick this repo. Render reads `render.yaml` and asks for
+   `DATABASE_URL`: paste the Neon connection string → Apply.
+
+Every `git push` to `main` redeploys automatically. Free services sleep after 15 minutes
+with nobody connected, and the first visit after that takes about a minute to wake up.
 
 ## Run it without Docker (SQLite, for development)
 
@@ -96,7 +115,8 @@ Tests use a temporary SQLite database. To run them against PostgreSQL instead, s
 | GET | `/api/messages?after_id=123` | messages newer than id 123 (catch-up after reconnect) |
 | WS | `/ws` | live connection: send `{"type": "chat", "text": "..."}`, receive new messages |
 
-Everything except login and `GET /api/health` needs the login cookie. Interactive API docs: http://127.0.0.1:8000/docs
+Everything except login and `GET /api/health` needs the login cookie. The browser also sends
+`{"type": "ping"}` over the WebSocket every 4 minutes to keep the connection (and a free server) awake. Interactive API docs: http://127.0.0.1:8000/docs
 
 ## Roadmap
 
@@ -104,5 +124,5 @@ Everything except login and `GET /api/health` needs the login cookie. Interactiv
 - [x] Messages saved in a database + catch-up after reconnect
 - [x] Accounts and login so only family can join
 - [x] Docker + docker-compose (app + PostgreSQL)
-- [ ] Deploy online with HTTPS
+- [x] Deploy online with HTTPS (Render + Neon, free)
 - [ ] Extras: who's online, typing indicator, photos

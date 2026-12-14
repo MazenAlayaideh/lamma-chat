@@ -18,8 +18,15 @@ if DATABASE_URL.startswith("sqlite"):
     # Allow the connection to be used from FastAPI's worker threads.
     engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 else:
-    # pool_pre_ping: test a pooled connection before using it, in case the database restarted.
-    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    engine = create_engine(
+        DATABASE_URL,
+        # Test a pooled connection before using it: hosted databases like Neon go to
+        # sleep when idle and drop connections.
+        pool_pre_ping=True,
+        # Don't use server-side prepared statements, so it also works through
+        # connection poolers like PgBouncer (Neon's "pooled" connection string).
+        connect_args={"prepare_threshold": None},
+    )
 
 
 def create_tables() -> None:
