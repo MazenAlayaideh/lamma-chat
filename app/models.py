@@ -1,7 +1,7 @@
 """Database tables."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime
+from sqlalchemy import DateTime, LargeBinary
 from sqlmodel import Field, SQLModel
 
 
@@ -65,16 +65,49 @@ class Message(SQLModel, table=True):
     conversation_id: int = Field(foreign_key="conversation.id", index=True)
     user_id: int = Field(foreign_key="user.id", index=True)
     sender: str = Field(max_length=30)  # display name at the time it was sent
-    text: str = Field(max_length=2000)
+    text: str = Field(max_length=2000)  # empty for photos and voice notes
     created_at: datetime = timestamp(default_factory=utc_now)
+    kind: str = Field(default="text", max_length=10)  # "text", "photo" or "voice"
+    # Photos and voice notes only. The file itself is in MediaFile until it expires.
+    media_type: str | None = Field(default=None, max_length=40)  # e.g. "image/jpeg", "audio/mp4"
+    media_size: int | None = None  # bytes
+    width: int | None = None  # photos
+    height: int | None = None
+    duration_ms: int | None = None  # voice notes
+    waveform: str | None = Field(default=None, max_length=64)  # loudness bars, one digit 0-9 each
+    expires_at: datetime | None = timestamp(default=None, index=True)  # 24 hours after sending
 
     def to_public(self) -> dict:
         """The JSON shape the browser receives (same for REST and WebSocket)."""
-        return {
+        data = {
             "id": self.id,
             "conversation_id": self.conversation_id,
             "sender_id": self.user_id,
             "sender": self.sender,
+            "kind": self.kind,
             "text": self.text,
             "time": as_utc(self.created_at).isoformat(),
         }
+        if self.kind != "text":
+            expires = as_utc(self.expires_at)
+            data["media"] = {
+                "url": f"/api/media/{self.id}",
+                "type": self.media_type,
+                "size": self.media_size,
+                "width": self.width,
+                "height": self.height,
+                "duration_ms": self.duration_ms,
+                "waveform": self.waveform,
+                "expires_at": expires.isoformat(),
+                "expired": expires <= utc_now(),
+            }
+        return data
+
+
+class MediaFile(SQLModel, table=True):
+    """The bytes of a photo or voice note. Kept apart from Message so that loading a chat
+    doesn't load every photo, and deleted 24 hours after sending (the Message stays,
+    so the chat can show "Photo expired")."""
+
+    message_id: int = Field(foreign_key="message.id", primary_key=True)
+    data: bytes = Field(sa_type=LargeBinary)

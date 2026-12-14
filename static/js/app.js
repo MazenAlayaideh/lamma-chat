@@ -182,7 +182,7 @@ const lastId = (c) => (c.last_message ? c.last_message.id : 0);
 function preview(conv) {
   const m = conv.last_message;
   if (!m) return [];
-  const text = m.text.replace(/\s+/g, ' ');
+  const text = summary(m);
   if (m.sender_id === state.me.id) return fill('youColon', { text });
   if (conv.kind === 'group') return fill('nameColon', { name: nameOf(m.sender_id, m.sender), text });
   return [h('bdi', {}, text)];
@@ -319,6 +319,8 @@ function pageHead(title, parent) {
 
 function route() {
   if (state.chatView) state.drafts.set(state.chatView.id, state.chatView.textarea.value);
+  if (rec.mode) discardRecording();
+  stopPlayer();
   trackHistory(location.hash || '#/');
   const r = parseRoute();
   state.route = r;
@@ -353,15 +355,21 @@ function openChat(id) {
     class: 'send', type: 'submit', 'aria-label': t('send'),
     onMousedown: (e) => e.preventDefault(), // keep the keyboard open on phones
   }, icon('send', 'flip'));
+  const micBtn = h('button', { class: 'send', type: 'button', 'aria-label': t('recordVoice'), onClick: startRecording }, icon('mic'));
+  const photoInput = h('input', { type: 'file', accept: 'image/*', hidden: true, onChange: (e) => pickPhoto(e.target) });
+  const photoBtn = h('button', { class: 'round soft', type: 'button', 'aria-label': t('sendPhoto'), onClick: () => photoInput.click() }, icon('image'));
   const jumpCount = h('span', { class: 'badge', hidden: true });
   const jump = h('button', { class: 'jump', type: 'button', hidden: true, 'aria-label': t('jumpDown'), onClick: () => scrollToBottom(true) },
     icon('down'), jumpCount);
   const head = h('header', { class: 'head' });
+  const textGroup = h('div', { class: 'group' },
+    photoBtn, h('label', { class: 'sr', for: 'msg' }, t('message')), textarea, sendBtn, micBtn);
+  const recGroup = h('div', { class: 'group', hidden: true }); // the voice recorder takes over the bar
   const form = h('form', { class: 'composer', onSubmit: (e) => { e.preventDefault(); sendMessage(); } },
-    h('label', { class: 'sr', for: 'msg' }, t('message')), textarea, sendBtn);
+    photoInput, textGroup, recGroup);
   main.replaceChildren(head, box, jump, form);
 
-  const v = { id, head, box, textarea, sendBtn, jump, jumpCount, newCount: 0, seenSlot: null, typingSlot: null };
+  const v = { id, head, box, textarea, sendBtn, micBtn, textGroup, recGroup, jump, jumpCount, newCount: 0, seenSlot: null, typingSlot: null };
   state.chatView = v;
   box.setAttribute('aria-label', conv.title);
   textarea.value = state.drafts.get(id) || '';
@@ -385,10 +393,12 @@ function openChat(id) {
 }
 
 function autosize() {
-  const ta = state.chatView.textarea;
+  const v = state.chatView, ta = v.textarea;
   ta.style.height = 'auto';
   ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`;
-  state.chatView.sendBtn.disabled = !ta.value.trim();
+  const hasText = !!ta.value.trim();
+  v.sendBtn.hidden = !hasText; // typing: Send. Empty: record a voice message.
+  v.micBtn.hidden = hasText;
 }
 
 async function loadLatest(id) {
@@ -497,9 +507,7 @@ function renderMessages(opt = {}) {
       group && !mine && first
         ? h('div', { class: 'msg-name', style: { color: `var(--name-${colorOf(m.sender_id)})` } }, h('bdi', {}, nameOf(m.sender_id, m.sender)))
         : null,
-      h('div', { class: 'msg' },
-        h('div', { class: 'msg-text', dir: 'auto' }, m.text),
-        h('div', { class: 'msg-time' }, h('time', { datetime: m.time }, I18N.time(d))))));
+      bubble(m, d)));
   });
   v.seenSlot = h('div', { class: 'seen-slot' });
   v.typingSlot = h('div', { class: 'typing-slot' });
@@ -595,6 +603,501 @@ function markRead(conv) {
     conv.unread = 0;
     renderList();
   }
+}
+
+// ---------- Photos and voice notes ----------
+
+const BARS = 24; // bars in a voice note's waveform
+const MAX_VOICE_MS = 5 * 60 * 1000;
+// AAC in MP4 plays on every phone; Opus in WebM is the fallback (Chrome, Firefox)
+const VOICE_TYPES = ['audio/mp4;codecs=mp4a.40.2', 'audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'];
+const EXTENSIONS = { 'image/jpeg': 'jpg', 'image/webp': 'webp', 'audio/mp4': 'm4a', 'audio/webm': 'webm', 'audio/ogg': 'ogg' };
+
+function summary(m) {
+  if (m.kind === 'photo') return t('photo');
+  if (m.kind === 'voice') return t('voiceWithTime', { d: I18N.duration(m.media.duration_ms) });
+  return m.text.replace(/\s+/g, ' ');
+}
+
+const isGone = (m) => m.kind !== 'text' && (m.media.expired || new Date(m.media.expires_at) <= Date.now());
+
+// "23 h" until it disappears, or null if it already has
+function countdown(expiresAt) {
+  const ms = new Date(expiresAt) - Date.now();
+  if (ms <= 0) return null;
+  return ms >= 3600000 ? I18N.plural('hours', Math.ceil(ms / 3600000)) : I18N.plural('minutes', Math.max(1, Math.ceil(ms / 60000)));
+}
+
+function refreshTimers() {
+  const v = state.chatView;
+  if (!v) return;
+  let expired = false;
+  v.box.querySelectorAll('[data-gone]').forEach((el) => {
+    const left = countdown(el.dataset.gone);
+    if (left) el.textContent = t('goneIn', { time: left }); else expired = true;
+  });
+  v.box.querySelectorAll('[data-left]').forEach((el) => {
+    const left = countdown(el.dataset.left);
+    if (left) el.lastChild.textContent = t('timeLeft', { time: left });
+  });
+  if (expired) renderMessages();
+}
+
+// Loudness bars. Old or missing data gets a made-up but steady pattern.
+function waveBars(waveform, seed, progress = 0) {
+  let digits = waveform || '';
+  if (!digits) for (let i = 0, x = seed * 9301 + 49297; i < BARS; i++) { x = (x * 9301 + 49297) % 233280; digits += String(2 + (x % 7)); }
+  const on = Math.round(progress * BARS);
+  return h('div', { class: 'wave', 'aria-hidden': 'true' }, Array.from({ length: BARS }, (_, i) => {
+    const level = Number(digits[Math.floor((i * digits.length) / BARS)] || 0);
+    return h('i', { class: i < on ? 'on' : null, style: { height: `${4 + level * 2.4}px` } });
+  }));
+}
+
+function paintBars(wave, progress) {
+  if (!wave) return;
+  const bars = wave.children, on = Math.round(progress * bars.length);
+  for (let i = 0; i < bars.length; i++) bars[i].classList.toggle('on', i < on);
+}
+
+function bubble(m, d) {
+  const time = h('div', { class: 'msg-time' }, h('time', { datetime: m.time }, I18N.time(d)));
+  if (m.kind === 'text') return h('div', { class: 'msg' }, h('div', { class: 'msg-text', dir: 'auto' }, m.text), time);
+  if (isGone(m)) {
+    return h('div', { class: 'msg gone' },
+      h('div', { class: 'gone-text' }, icon('clock'), t(m.kind === 'photo' ? 'photoGone' : 'voiceGone')), time);
+  }
+  const left = countdown(m.media.expires_at);
+  const timer = h('span', { class: 'timer', 'data-gone': m.media.expires_at }, t('goneIn', { time: left }));
+  const name = nameOf(m.sender_id, m.sender);
+  if (m.kind === 'photo') {
+    const ratio = Math.min(1.8, Math.max(0.75, (m.media.width || 4) / (m.media.height || 3)));
+    return h('div', { class: 'msg media' },
+      h('button', { class: 'photo', type: 'button', style: { aspectRatio: String(ratio) }, 'aria-label': t('photoFrom', { name }), onClick: () => showPhoto(m) },
+        h('img', { src: m.media.url, alt: '', loading: 'lazy', decoding: 'async' }),
+        h('span', { class: 'pill', 'data-left': m.media.expires_at, 'aria-hidden': 'true' }, icon('clock'), h('span', {}, t('timeLeft', { time: left })))),
+      h('div', { class: 'media-row' }, timer, time,
+        h('button', { class: 'save-btn', type: 'button', 'aria-label': t('savePhoto'), onClick: () => saveMedia(m) },
+          icon('save'), h('span', { 'aria-hidden': 'true' }, t('save')))));
+  }
+  const label = t('playVoice', { name, d: I18N.duration(m.media.duration_ms) });
+  const playing = player.id === m.id && !player.audio.paused;
+  return h('div', { class: 'msg media voice-msg', 'data-voice': m.id, 'data-label': label },
+    h('div', { class: 'voice' },
+      h('button', { class: 'play', type: 'button', 'aria-label': playing ? t('pause') : label, onClick: () => togglePlay(m) },
+        icon(playing ? 'pause' : 'play', 'play-icon')),
+      waveBars(m.media.waveform, m.id, player.id === m.id ? player.progress : 0),
+      h('button', { class: 'save-btn icon-only', type: 'button', 'aria-label': t('saveVoice'), onClick: () => saveMedia(m) }, icon('save'))),
+    h('div', { class: 'voice-meta' }, h('span', {}, I18N.duration(m.media.duration_ms)), timer, time));
+}
+
+// Send a photo or voice note. The server tells everyone in the chat.
+async function uploadMedia(convId, kind, blob, params) {
+  const query = new URLSearchParams({ kind });
+  for (const [k, v] of Object.entries(params)) if (v != null && v !== '') query.set(k, String(v));
+  try {
+    const res = await fetch(`/api/conversations/${convId}/media?${query}`, {
+      method: 'POST', headers: { 'Content-Type': blob.type || 'application/octet-stream' }, body: blob,
+    });
+    if (res.status === 401) { location.replace('/login'); return false; }
+    if (!res.ok) {
+      const key = { 413: 'tooBig', 507: 'storageFull', 400: kind === 'photo' ? 'photoUnsupported' : 'micUnsupported' }[res.status];
+      toast(t(key || 'uploadFailed'));
+      return false;
+    }
+    onMessage(await res.json()); // shows it right away, even if the live connection is down
+    return true;
+  } catch (e) {
+    toast(t('uploadFailed'));
+    return false;
+  }
+}
+
+// Keep a photo or voice note on this phone or computer
+async function saveMedia(m) {
+  let blob;
+  try {
+    const res = await fetch((m.kind === 'voice' && player.urls.get(m.id)) || m.media.url);
+    if (!res.ok) { toast(t(res.status === 410 ? 'alreadyGone' : 'somethingWrong')); return; }
+    blob = await res.blob();
+  } catch (e) {
+    toast(t('uploadFailed'));
+    return;
+  }
+  const d = new Date(m.time), two = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}${two(d.getMinutes())}`;
+  const name = `Lamma ${m.kind} ${stamp}.${EXTENSIONS[m.media.type] || 'bin'}`;
+  const file = new File([blob], name, { type: m.media.type });
+  // Phones: the share sheet has "Save Image" (iPhone) or "Save to gallery"
+  if (coarse && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(file);
+  const a = h('a', { href: url, download: name, hidden: true });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+// A full-screen layer (photo preview / viewer). Escape or Close shuts it.
+function overlay(label, kids, onClose) {
+  const before = document.activeElement;
+  const el = h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': label }, kids);
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  function close() {
+    el.remove();
+    document.removeEventListener('keydown', onKey);
+    if (onClose) onClose();
+    if (before && before.focus) before.focus();
+  }
+  document.addEventListener('keydown', onKey);
+  document.body.append(el);
+  return { el, close };
+}
+
+// ----- Photos -----
+
+const toJpeg = (canvas, quality) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { resolve(img); setTimeout(() => URL.revokeObjectURL(url), 1000); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('decode')); };
+    img.src = url;
+  });
+}
+
+// Phone photos are 3-10 MB. Shrinking to 1600 px makes them ~300 KB and still sharp on a
+// phone. Redrawing also strips hidden details like the GPS location the camera saved.
+async function shrinkPhoto(file) {
+  let source, w, hgt;
+  try {
+    source = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    w = source.width; hgt = source.height;
+  } catch (e) {
+    source = await loadImage(file);
+    w = source.naturalWidth; hgt = source.naturalHeight;
+  }
+  if (!w || !hgt) throw new Error('empty');
+  const scale = Math.min(1, 1600 / Math.max(w, hgt));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(hgt * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#FFFFFF'; // see-through images get a white background
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  if (source.close) source.close();
+  let blob = await toJpeg(canvas, 0.82);
+  if (blob && blob.size > 1.5 * 1024 * 1024) blob = await toJpeg(canvas, 0.6);
+  if (!blob) throw new Error('encode');
+  return { blob, width: canvas.width, height: canvas.height };
+}
+
+async function pickPhoto(input) {
+  const file = input.files && input.files[0];
+  input.value = ''; // picking the same photo again still works
+  const v = state.chatView;
+  if (!file || !v) return;
+  let photo;
+  try { photo = await shrinkPhoto(file); } catch (e) { toast(t('photoUnsupported')); return; }
+  if (photo.blob.size > 2 * 1024 * 1024) { toast(t('tooBig')); return; }
+  showPhotoPreview(v.id, photo);
+}
+
+function showPhotoPreview(convId, photo) {
+  const url = URL.createObjectURL(photo.blob);
+  const sendBtn = h('button', { class: 'btn light', type: 'button' }, t('send'));
+  const cancelBtn = h('button', { class: 'btn ghost', type: 'button' }, t('cancel'));
+  const o = overlay(t('sendThisPhoto'), [
+    h('div', { class: 'overlay-top' },
+      h('h2', { class: 'overlay-title' }, t('sendThisPhoto')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('close'), onClick: () => o.close() }, icon('close'))),
+    h('div', { class: 'overlay-img' }, h('img', { src: url, alt: '' })),
+    h('div', { class: 'overlay-bottom' }, h('p', { class: 'hint' }, t('mediaHint')), h('div', { class: 'btn-row' }, cancelBtn, sendBtn)),
+  ], () => URL.revokeObjectURL(url));
+  cancelBtn.addEventListener('click', () => o.close());
+  sendBtn.addEventListener('click', async () => {
+    sendBtn.disabled = true;
+    cancelBtn.disabled = true;
+    sendBtn.textContent = t('sending');
+    if (await uploadMedia(convId, 'photo', photo.blob, { width: photo.width, height: photo.height })) {
+      o.close();
+    } else {
+      sendBtn.disabled = false;
+      cancelBtn.disabled = false;
+      sendBtn.textContent = t('send');
+    }
+  });
+  sendBtn.focus();
+}
+
+function showPhoto(m) {
+  const name = nameOf(m.sender_id, m.sender);
+  const closeBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('close'), onClick: () => o.close() }, icon('close'));
+  const o = overlay(t('photoFrom', { name }), [
+    h('div', { class: 'overlay-top' },
+      h('h2', { class: 'overlay-title' }, h('bdi', {}, name)),
+      h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
+        h('button', { class: 'save-btn', type: 'button', 'aria-label': t('savePhoto'), onClick: () => saveMedia(m) },
+          icon('save'), h('span', { 'aria-hidden': 'true' }, t('save'))),
+        closeBtn)),
+    h('div', { class: 'overlay-img', onClick: (e) => { if (e.target === e.currentTarget) o.close(); } },
+      h('img', { src: m.media.url, alt: t('photoFrom', { name }) })),
+    h('div', { class: 'overlay-bottom' }, h('p', { class: 'hint' }, t('goneIn', { time: countdown(m.media.expires_at) || '' }))),
+  ]);
+  closeBtn.focus();
+}
+
+// ----- Playing voice notes (one at a time) -----
+
+const player = { audio: new Audio(), id: null, progress: 0, duration: 0, urls: new Map() };
+player.audio.addEventListener('ended', () => { player.progress = 0; paintPlayer(); });
+player.audio.addEventListener('pause', () => paintPlayer());
+player.audio.addEventListener('play', () => paintPlayer());
+
+async function togglePlay(m) {
+  const a = player.audio;
+  if (player.id === m.id && !a.paused) { a.pause(); return; }
+  if (player.id !== m.id) {
+    a.pause();
+    const before = player.id;
+    Object.assign(player, { id: m.id, progress: 0, duration: m.media.duration_ms || 0 });
+    paintPlayer(before);
+    let url = player.urls.get(m.id);
+    if (!url) {
+      // Download the whole file first: Safari plays these reliably, and Save can reuse it
+      try {
+        const res = await fetch(m.media.url);
+        if (!res.ok) { toast(t(res.status === 410 ? 'alreadyGone' : 'playFailed')); player.id = null; return; }
+        url = URL.createObjectURL(await res.blob());
+        player.urls.set(m.id, url);
+      } catch (e) {
+        toast(t('uploadFailed'));
+        player.id = null;
+        return;
+      }
+    }
+    if (player.id !== m.id) return; // tapped another one meanwhile
+    a.src = url;
+  }
+  try { await a.play(); } catch (e) { if (e.name !== 'AbortError') toast(t('playFailed')); }
+  requestAnimationFrame(playerLoop);
+}
+
+function playerLoop() {
+  const a = player.audio;
+  if (player.id == null) return;
+  if (player.duration) player.progress = Math.min(1, (a.currentTime * 1000) / player.duration);
+  else if (Number.isFinite(a.duration) && a.duration) player.progress = a.currentTime / a.duration;
+  paintPlayer();
+  if (!a.paused) requestAnimationFrame(playerLoop);
+}
+
+function paintPlayer(otherId) {
+  for (const id of [otherId, player.id]) {
+    if (id == null) continue;
+    const el = main.querySelector(`[data-voice="${id}"]`);
+    if (!el) continue;
+    const playing = id === player.id && !player.audio.paused;
+    const btn = el.querySelector('.play');
+    btn.replaceChildren(icon(playing ? 'pause' : 'play', 'play-icon'));
+    btn.setAttribute('aria-label', playing ? t('pause') : el.dataset.label);
+    paintBars(el.querySelector('.wave'), id === player.id ? player.progress : 0);
+  }
+}
+
+function stopPlayer() {
+  player.audio.pause();
+  player.id = null;
+  player.progress = 0;
+  for (const url of player.urls.values()) URL.revokeObjectURL(url);
+  player.urls.clear();
+}
+
+// ----- Recording: tap the mic, tap stop, listen, then send or delete -----
+
+const rec = { mode: null, convId: null, stream: null, recorder: null, chunks: [], levels: [], startedAt: 0, ms: 0, timer: 0,
+  audioCtx: null, analyser: null, blob: null, waveform: '', ui: null, previewAudio: null, previewUrl: null, previewProgress: 0, sending: false };
+
+async function startRecording() {
+  const v = state.chatView;
+  if (!v || rec.mode) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast(t('micUnsupported')); return; }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) {
+    toast(t(e && e.name === 'NotFoundError' ? 'micUnsupported' : 'micDenied'));
+    return;
+  }
+  if (state.chatView !== v) { stream.getTracks().forEach((track) => track.stop()); return; }
+  const mimeType = VOICE_TYPES.find((type) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(type));
+  let recorder;
+  try {
+    recorder = new MediaRecorder(stream, mimeType ? { mimeType, audioBitsPerSecond: 48000 } : undefined);
+  } catch (e) {
+    stream.getTracks().forEach((track) => track.stop());
+    toast(t('micUnsupported'));
+    return;
+  }
+  Object.assign(rec, { mode: 'recording', convId: v.id, stream, recorder, chunks: [], levels: [], startedAt: Date.now(), ms: 0, blob: null });
+  recorder.ondataavailable = (e) => { if (e.data && e.data.size) rec.chunks.push(e.data); };
+  recorder.onstop = finishRecording;
+  try { // measure loudness for the waveform
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    rec.audioCtx = new Ctx();
+    rec.analyser = rec.audioCtx.createAnalyser();
+    rec.analyser.fftSize = 512;
+    rec.audioCtx.createMediaStreamSource(stream).connect(rec.analyser);
+  } catch (e) {
+    rec.analyser = null;
+  }
+  recorder.start(250);
+  rec.timer = setInterval(recordingTick, 100);
+  renderRecorder();
+}
+
+function recordingTick() {
+  rec.ms = Date.now() - rec.startedAt;
+  if (rec.analyser) {
+    const buf = new Uint8Array(rec.analyser.fftSize);
+    rec.analyser.getByteTimeDomainData(buf);
+    let sum = 0;
+    for (const x of buf) sum += ((x - 128) / 128) ** 2;
+    rec.levels.push(Math.sqrt(sum / buf.length));
+  }
+  if (rec.ms >= MAX_VOICE_MS) { toast(t('voiceLimit')); stopRecording(); return; }
+  if (rec.ui && rec.mode === 'recording') {
+    rec.ui.time.textContent = I18N.duration(rec.ms);
+    rec.ui.wave.replaceChildren(...rec.levels.slice(-BARS).map((x) =>
+      h('i', { class: 'on', style: { height: `${4 + Math.min(9, Math.round(x * 30)) * 2.4}px` } })));
+  }
+}
+
+function stopRecording() {
+  if (rec.mode !== 'recording') return;
+  rec.mode = 'stopping';
+  clearInterval(rec.timer);
+  rec.ms = Date.now() - rec.startedAt;
+  try { rec.recorder.stop(); } catch (e) { finishRecording(); }
+}
+
+function finishRecording() {
+  releaseMic();
+  if (rec.mode !== 'stopping') return; // it was deleted instead
+  const type = ((rec.recorder && rec.recorder.mimeType) || (rec.chunks[0] && rec.chunks[0].type) || 'audio/webm').split(';')[0];
+  rec.blob = new Blob(rec.chunks, { type });
+  rec.waveform = waveformOf(rec.levels);
+  rec.mode = 'preview';
+  renderRecorder();
+}
+
+function releaseMic() {
+  clearInterval(rec.timer);
+  if (rec.stream) rec.stream.getTracks().forEach((track) => track.stop()); // turns off the mic light
+  if (rec.audioCtx) rec.audioCtx.close().catch(() => {});
+  Object.assign(rec, { stream: null, audioCtx: null, analyser: null });
+}
+
+function discardRecording() {
+  if (rec.mode === 'recording') {
+    rec.mode = 'deleted';
+    try { rec.recorder.stop(); } catch (e) { /* already stopped */ }
+  }
+  releaseMic();
+  stopPreview();
+  Object.assign(rec, { mode: null, blob: null, chunks: [], levels: [], recorder: null, sending: false });
+  renderRecorder();
+}
+
+// 24 loudness bars, each a digit 0-9, sent along with the voice note
+function waveformOf(levels) {
+  if (!levels.length) return '';
+  const loudest = Math.max(0.02, ...levels);
+  let out = '';
+  for (let i = 0; i < BARS; i++) {
+    const a = Math.floor((i * levels.length) / BARS), b = Math.max(a + 1, Math.floor(((i + 1) * levels.length) / BARS));
+    const part = levels.slice(a, b);
+    out += String(Math.min(9, Math.round((part.reduce((sum, x) => sum + x, 0) / part.length / loudest) * 9)));
+  }
+  return out;
+}
+
+function renderRecorder() {
+  const v = state.chatView;
+  if (!v) return;
+  const active = !!rec.mode && rec.convId === v.id;
+  v.textGroup.hidden = active;
+  v.recGroup.hidden = !active;
+  if (!active) { v.recGroup.replaceChildren(); rec.ui = null; return; }
+  const trash = h('button', { class: 'round plain', type: 'button', 'aria-label': t('deleteRecording'), onClick: discardRecording, disabled: rec.sending }, icon('trash'));
+  if (rec.mode === 'recording' || rec.mode === 'stopping') {
+    rec.ui = { time: h('span', { class: 'rec-time', 'aria-hidden': 'true' }, I18N.duration(rec.ms)), wave: h('div', { class: 'wave', 'aria-hidden': 'true' }) };
+    const stop = h('button', { class: 'send', type: 'button', 'aria-label': t('stopRecording'), onClick: stopRecording }, icon('stop'));
+    v.recGroup.replaceChildren(trash, h('div', { class: 'rec-bar', role: 'status', 'aria-label': t('recording') }, h('span', { class: 'rec-dot' }), rec.ui.time, rec.ui.wave), stop);
+    stop.focus();
+    return;
+  }
+  // preview: listen before sending
+  const play = h('button', { class: 'play', type: 'button', 'aria-label': t('listen'), onClick: togglePreview, disabled: rec.sending }, icon('play', 'play-icon'));
+  rec.ui = { play, wave: waveBars(rec.waveform, 1, rec.previewProgress) };
+  const sendBtn = h('button', { class: 'send', type: 'button', 'aria-label': t('send'), onClick: sendRecording, disabled: rec.sending }, icon('send', 'flip'));
+  v.recGroup.replaceChildren(trash,
+    h('div', { class: 'rec-bar' }, play, rec.ui.wave, h('span', { class: 'rec-time' }, rec.sending ? t('sending') : I18N.duration(rec.ms))),
+    sendBtn);
+  if (!rec.sending) sendBtn.focus();
+}
+
+function togglePreview() {
+  if (!rec.blob) return;
+  if (!rec.previewAudio) {
+    rec.previewUrl = URL.createObjectURL(rec.blob);
+    rec.previewAudio = new Audio(rec.previewUrl);
+    rec.previewAudio.addEventListener('ended', () => { rec.previewProgress = 0; paintPreview(); });
+    rec.previewAudio.addEventListener('pause', paintPreview);
+  }
+  const a = rec.previewAudio;
+  if (a.paused) {
+    a.play().then(() => requestAnimationFrame(previewLoop)).catch(() => toast(t('playFailed')));
+  } else {
+    a.pause();
+  }
+}
+
+function previewLoop() {
+  const a = rec.previewAudio;
+  if (!a) return;
+  rec.previewProgress = Math.min(1, (a.currentTime * 1000) / Math.max(1, rec.ms));
+  paintPreview();
+  if (!a.paused) requestAnimationFrame(previewLoop);
+}
+
+function paintPreview() {
+  if (!rec.ui || rec.mode !== 'preview' || !rec.ui.play) return;
+  const playing = rec.previewAudio && !rec.previewAudio.paused;
+  rec.ui.play.replaceChildren(icon(playing ? 'pause' : 'play', 'play-icon'));
+  rec.ui.play.setAttribute('aria-label', t(playing ? 'pause' : 'listen'));
+  paintBars(rec.ui.wave, rec.previewProgress);
+}
+
+function stopPreview() {
+  if (rec.previewAudio) rec.previewAudio.pause();
+  if (rec.previewUrl) URL.revokeObjectURL(rec.previewUrl);
+  Object.assign(rec, { previewAudio: null, previewUrl: null, previewProgress: 0 });
+}
+
+async function sendRecording() {
+  if (!rec.blob || rec.sending) return;
+  rec.sending = true;
+  stopPreview();
+  renderRecorder();
+  const ok = await uploadMedia(rec.convId, 'voice', rec.blob, { duration_ms: Math.round(rec.ms), waveform: rec.waveform });
+  rec.sending = false;
+  if (ok) discardRecording(); else renderRecorder();
 }
 
 // ---------- Starting a chat or a group ----------
@@ -1094,7 +1597,7 @@ async function start() {
   // Keep the free server awake while the app is open (it sleeps after 15 quiet minutes)
   setInterval(() => send({ type: 'ping' }), 4 * 60 * 1000);
   // Clocks, "Yesterday" and typing dots go stale on their own
-  setInterval(() => { renderClocks(); renderList(); renderChatHead(); }, 30000);
+  setInterval(() => { renderClocks(); renderList(); renderChatHead(); refreshTimers(); }, 30000);
 
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {

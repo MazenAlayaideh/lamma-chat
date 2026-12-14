@@ -64,6 +64,9 @@ class Browser:
     def delete(self, url: str, **kwargs):
         return self.client.delete(url, headers=self.headers, **kwargs)
 
+    def upload(self, url: str, data: bytes, content_type: str = "application/octet-stream"):
+        return self.client.post(url, headers={**self.headers, "content-type": content_type}, content=data)
+
     def websocket(self, extra_headers: dict | None = None):
         return self.client.websocket_connect("/ws", headers={**self.headers, **(extra_headers or {})})
 

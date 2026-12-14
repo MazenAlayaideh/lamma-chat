@@ -41,6 +41,23 @@ const TEXT = {
     mismatch: "The new passwords don't match.", logout: 'Log out',
     // connection
     connecting: 'Connecting…', offline: 'No connection. Trying again…', somethingWrong: 'Something went wrong. Try again.',
+    // photos and voice notes
+    photo: 'Photo', voiceMessage: 'Voice message', voiceWithTime: 'Voice message ({d})',
+    photoGone: 'Photo expired', voiceGone: 'Voice message expired',
+    goneIn: 'Gone in {time}', timeLeft: '{time} left',
+    hours: { one: '{n} h', other: '{n} h' }, minutes: { one: '{n} min', other: '{n} min' },
+    sendPhoto: 'Send a photo', recordVoice: 'Record a voice message', recording: 'Recording',
+    stopRecording: 'Stop recording', deleteRecording: 'Delete recording', listen: 'Listen', pause: 'Pause',
+    playVoice: 'Play voice message from {name}, {d}', sending: 'Sending…', cancel: 'Cancel', close: 'Close',
+    savePhoto: 'Save photo', saveVoice: 'Save voice message', photoFrom: 'Photo from {name}', sendThisPhoto: 'Send this photo?',
+    mediaHint: 'Photos and voice messages disappear after 24 hours. Tap Save to keep one.',
+    micDenied: "Lamma can't use your microphone. Allow it in your browser settings and try again.",
+    micUnsupported: "This browser can't record voice messages.",
+    photoUnsupported: "This photo can't be opened. Try another one.",
+    tooBig: "That's too big to send.", storageFull: 'Lamma is full right now. Try again tomorrow.',
+    uploadFailed: "Couldn't send. Check your internet and try again.",
+    playFailed: "This voice message can't play here.", alreadyGone: 'This disappeared after 24 hours.',
+    voiceLimit: 'Voice messages can be up to 5 minutes long.',
   },
   ar: {
     name: 'العربية', dir: 'rtl', locale: 'ar-JO', langLabel: 'اللغة',
@@ -72,6 +89,23 @@ const TEXT = {
     wrongCurrent: 'كلمة السر الحالية مش صحيحة.', tooShort: 'لازم تكون ٨ أحرف على الأقل.',
     mismatch: 'كلمة السر الجديدة مش نفسها بالمرتين.', logout: 'تسجيل الخروج',
     connecting: 'جارٍ الاتصال…', offline: 'ما في اتصال. عم نحاول مرة ثانية…', somethingWrong: 'صار في خطأ. جرّب مرة ثانية.',
+    photo: 'صورة', voiceMessage: 'رسالة صوتية', voiceWithTime: 'رسالة صوتية ({d})',
+    photoGone: 'الصورة اختفت', voiceGone: 'الرسالة الصوتية اختفت',
+    goneIn: 'تختفي بعد {time}', timeLeft: 'باقي {time}',
+    hours: { zero: '{n} ساعة', one: 'ساعة', two: 'ساعتين', few: '{n} ساعات', many: '{n} ساعة', other: '{n} ساعة' },
+    minutes: { zero: '{n} دقيقة', one: 'دقيقة', two: 'دقيقتين', few: '{n} دقائق', many: '{n} دقيقة', other: '{n} دقيقة' },
+    sendPhoto: 'أرسل صورة', recordVoice: 'سجّل رسالة صوتية', recording: 'جارٍ التسجيل',
+    stopRecording: 'أوقف التسجيل', deleteRecording: 'احذف التسجيل', listen: 'اسمع', pause: 'إيقاف مؤقت',
+    playVoice: 'شغّل رسالة {name} الصوتية، {d}', sending: 'جارٍ الإرسال…', cancel: 'إلغاء', close: 'إغلاق',
+    savePhoto: 'احفظ الصورة', saveVoice: 'احفظ الرسالة الصوتية', photoFrom: 'صورة من {name}', sendThisPhoto: 'تبعت هالصورة؟',
+    mediaHint: 'الصور والرسائل الصوتية بتختفي بعد ٢٤ ساعة. اضغط «حفظ» إذا بدك تحتفظ فيها.',
+    micDenied: 'لمّة ما بتقدر تستخدم المايكروفون. اسمح فيه من إعدادات المتصفح وجرّب مرة ثانية.',
+    micUnsupported: 'هذا المتصفح ما بيقدر يسجّل رسائل صوتية.',
+    photoUnsupported: 'ما قدرنا نفتح هالصورة. جرّب صورة ثانية.',
+    tooBig: 'حجمها كبير كثير.', storageFull: 'لمّة مليانة هلأ. جرّب بكرة.',
+    uploadFailed: 'ما انبعتت. تأكد من الإنترنت وجرّب مرة ثانية.',
+    playFailed: 'هالرسالة الصوتية ما بتشتغل هون.', alreadyGone: 'هذا اختفى بعد ٢٤ ساعة.',
+    voiceLimit: 'الرسالة الصوتية لحد ٥ دقائق.',
   },
   de: {
     name: 'Deutsch', dir: 'ltr', locale: 'de-DE', langLabel: 'Sprache',
@@ -103,6 +137,22 @@ const TEXT = {
     wrongCurrent: 'Dein aktuelles Passwort stimmt nicht.', tooShort: 'Mindestens 8 Zeichen.',
     mismatch: 'Die neuen Passwörter sind nicht gleich.', logout: 'Abmelden',
     connecting: 'Verbinde…', offline: 'Keine Verbindung. Neuer Versuch läuft…', somethingWrong: 'Etwas ist schiefgelaufen. Versuch es nochmal.',
+    photo: 'Foto', voiceMessage: 'Sprachnachricht', voiceWithTime: 'Sprachnachricht ({d})',
+    photoGone: 'Foto abgelaufen', voiceGone: 'Sprachnachricht abgelaufen',
+    goneIn: 'Weg in {time}', timeLeft: 'Noch {time}',
+    hours: { one: '{n} Std.', other: '{n} Std.' }, minutes: { one: '{n} Min.', other: '{n} Min.' },
+    sendPhoto: 'Foto senden', recordVoice: 'Sprachnachricht aufnehmen', recording: 'Aufnahme läuft',
+    stopRecording: 'Aufnahme beenden', deleteRecording: 'Aufnahme löschen', listen: 'Anhören', pause: 'Pause',
+    playVoice: 'Sprachnachricht von {name} abspielen, {d}', sending: 'Wird gesendet…', cancel: 'Abbrechen', close: 'Schließen',
+    savePhoto: 'Foto speichern', saveVoice: 'Sprachnachricht speichern', photoFrom: 'Foto von {name}', sendThisPhoto: 'Dieses Foto senden?',
+    mediaHint: 'Fotos und Sprachnachrichten verschwinden nach 24 Stunden. Tippe auf „Speichern“, um eins zu behalten.',
+    micDenied: 'Lamma darf dein Mikrofon nicht benutzen. Erlaube es in den Browser-Einstellungen und versuch es nochmal.',
+    micUnsupported: 'Dieser Browser kann keine Sprachnachrichten aufnehmen.',
+    photoUnsupported: 'Dieses Foto lässt sich nicht öffnen. Versuch ein anderes.',
+    tooBig: 'Das ist zu groß zum Senden.', storageFull: 'Lamma ist gerade voll. Versuch es morgen nochmal.',
+    uploadFailed: 'Senden fehlgeschlagen. Prüfe dein Internet und versuch es nochmal.',
+    playFailed: 'Diese Sprachnachricht lässt sich hier nicht abspielen.', alreadyGone: 'Das ist nach 24 Stunden verschwunden.',
+    voiceLimit: 'Sprachnachrichten dürfen bis zu 5 Minuten lang sein.',
   },
 };
 
@@ -192,6 +242,18 @@ const I18N = (() => {
       return new Intl.DateTimeFormat(pack().locale, opts).format(date);
     },
     sameDay,
+    // "23 h" / "٣ ساعات" / "23 Std." - Arabic has six plural forms, so the browser picks the right one
+    plural(key, n) {
+      const forms = pack()[key] || TEXT.en[key];
+      const form = forms[new Intl.PluralRules(pack().locale).select(n)] ?? forms.other;
+      return form.replace('{n}', api.num(n));
+    },
+    // 0:18, 4:05
+    duration(ms) {
+      const total = Math.max(0, Math.round((ms || 0) / 1000));
+      const two = new Intl.NumberFormat(pack().locale, { minimumIntegerDigits: 2 });
+      return `${api.num(Math.floor(total / 60))}:${two.format(total % 60)}`;
+    },
     city(name) {
       if (!name) return '';
       const known = CITY_NAMES[name.trim().toLowerCase()];
@@ -275,6 +337,15 @@ const ICONS = {
   down: '<path d="M6 9l6 6 6-6"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M2 12s3.6-7 10-7c2 0 3.7.7 5.1 1.6M22 12s-3.6 7-10 7c-2 0-3.7-.7-5.1-1.6"/><path d="M4 20L20 4"/>',
+  image: '<rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M20.5 16l-5-5-8.5 8"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/>',
+  trash: '<path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l1 12a2 2 0 0 0 2 1.8h5a2 2 0 0 0 2-1.8l1-12M9 7V4.8A.8.8 0 0 1 9.8 4h4.4a.8.8 0 0 1 .8.8V7"/>',
+  play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor"/>',
+  pause: '<rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor" stroke="none"/>',
+  save: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
+  clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9.5 2.5h5"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
   pin: '<path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
 };
 

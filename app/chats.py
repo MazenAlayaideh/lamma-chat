@@ -1,7 +1,11 @@
 """Private chats and groups: who is in what, messages, and how far people have read."""
+from datetime import timedelta
+
 from sqlmodel import Session, col, func, select
 
-from .models import Conversation, Member, Message, User
+from .models import Conversation, MediaFile, Member, Message, User, utc_now
+
+MEDIA_LIFETIME = timedelta(hours=24)
 
 MAX_TITLE = 60
 
@@ -115,16 +119,45 @@ def leave_group(db: Session, conversation_id: int, me: User) -> None:
 
 # ---------- Messages ----------
 
-def save_message(db: Session, conversation_id: int, me: User, text: str) -> Message:
-    member = require_member(db, conversation_id, me.id)
-    msg = Message(conversation_id=conversation_id, user_id=me.id, sender=me.display_name, text=text)
+def _save(db: Session, member: Member, msg: Message, data: bytes | None = None) -> Message:
     db.add(msg)
-    db.flush()
+    db.flush()  # gives the message its id
+    if data is not None:
+        db.add(MediaFile(message_id=msg.id, data=data))
     member.last_read_id = msg.id  # you've obviously seen your own message
     db.add(member)
     db.commit()
     db.refresh(msg)
     return msg
+
+
+def save_message(db: Session, conversation_id: int, me: User, text: str) -> Message:
+    member = require_member(db, conversation_id, me.id)
+    return _save(db, member, Message(conversation_id=conversation_id, user_id=me.id, sender=me.display_name, text=text))
+
+
+def save_media(db: Session, conversation_id: int, me: User, kind: str, media_type: str, data: bytes,
+               width: int | None = None, height: int | None = None,
+               duration_ms: int | None = None, waveform: str | None = None) -> Message:
+    """A photo or voice note. It disappears 24 hours after sending."""
+    member = require_member(db, conversation_id, me.id)
+    msg = Message(
+        conversation_id=conversation_id, user_id=me.id, sender=me.display_name, text="", kind=kind,
+        media_type=media_type, media_size=len(data), width=width, height=height,
+        duration_ms=duration_ms, waveform=waveform, expires_at=utc_now() + MEDIA_LIFETIME,
+    )
+    return _save(db, member, msg, data)
+
+
+def get_media(db: Session, message_id: int, me: User) -> tuple[Message, MediaFile | None]:
+    """A photo or voice note, if you're in its chat. The file is None once it has expired."""
+    msg = db.get(Message, message_id)
+    if msg is None or msg.kind == "text":
+        raise NotAllowed()
+    require_member(db, msg.conversation_id, me.id)
+    if msg.to_public()["media"]["expired"]:
+        return msg, None
+    return msg, db.get(MediaFile, message_id)
 
 
 def get_messages(db: Session, conversation_id: int, me: User, after_id: int | None = None,

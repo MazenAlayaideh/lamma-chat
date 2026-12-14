@@ -18,10 +18,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from . import auth, chats
+from . import auth, chats, storage
 from .database import create_tables, engine, get_session
 from .manager import ConnectionManager
-from .models import User
+from .models import User, as_utc, utc_now
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 NO_STORE = {"Cache-Control": "no-store"}  # never show a cached page after logging out
@@ -320,6 +320,85 @@ def messages(
     return [m.to_public() for m in rows]
 
 
+# ---------- Photos and voice notes ----------
+
+FILE_EXTENSIONS = {"image/jpeg": "jpg", "image/webp": "webp", "audio/mp4": "m4a", "audio/webm": "webm", "audio/ogg": "ogg"}
+
+
+@app.post("/api/conversations/{conversation_id}/media")
+async def upload_media(
+    conversation_id: int,
+    request: Request,
+    kind: str = Query(pattern="^(photo|voice)$"),
+    width: int | None = Query(default=None, ge=1, le=10000),
+    height: int | None = Query(default=None, ge=1, le=10000),
+    duration_ms: int | None = Query(default=None, ge=0, le=storage.MAX_VOICE_MS),
+    waveform: str | None = Query(default=None, max_length=64, pattern="^[0-9]*$"),
+    user: User = Depends(current_user),
+):
+    """The phone sends the file itself as the request body (already shrunk)."""
+    limit = storage.LIMITS[kind]
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise HTTPException(status_code=413, detail="That's too big to send.")
+    body = bytearray()
+    async for chunk in request.stream():  # read in pieces and stop early if it's too big
+        body += chunk
+        if len(body) > limit:
+            raise HTTPException(status_code=413, detail="That's too big to send.")
+    data = bytes(body)
+    media_type = storage.sniff(data)
+    if media_type is None or not media_type.startswith("image/" if kind == "photo" else "audio/"):
+        raise HTTPException(status_code=400, detail="That kind of file isn't supported.")
+
+    def work():
+        with Session(engine) as db:
+            storage.maybe_clean(db)
+            chats.require_member(db, conversation_id, user.id)
+            if not storage.has_room(db, len(data)):
+                raise storage.Full()
+            msg = chats.save_media(
+                db, conversation_id, user, kind, media_type, data,
+                width=width if kind == "photo" else None, height=height if kind == "photo" else None,
+                duration_ms=duration_ms if kind == "voice" else None, waveform=waveform if kind == "voice" else None,
+            )
+            return msg.to_public(), chats.member_ids(db, conversation_id)
+
+    try:
+        public, members = await run_in_threadpool(work)
+    except chats.NotAllowed:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    except storage.Full:
+        raise HTTPException(status_code=507, detail="Lamma is full right now. Try again tomorrow.")
+    await manager.send_to(members, {"type": "message", "message": public})
+    return public
+
+
+@app.get("/api/media/{message_id}")
+def media(message_id: int, user: User = Depends(current_user), db: Session = Depends(get_session)):
+    """A photo or voice note, only for people in its chat, and only for 24 hours."""
+    try:
+        msg, file = chats.get_media(db, message_id, user)
+    except chats.NotAllowed:
+        raise HTTPException(status_code=404, detail="Not found.")
+    if file is None:
+        raise HTTPException(status_code=410, detail="This disappeared after 24 hours.")
+    name = f"lamma-{msg.kind}-{msg.id}.{FILE_EXTENSIONS.get(msg.media_type, 'bin')}"
+    seconds_left = max(0, int((as_utc(msg.expires_at) - utc_now()).total_seconds()))
+    return Response(
+        file.data,
+        media_type=msg.media_type,
+        headers={
+            # The file never changes, so the phone may keep a copy instead of downloading it
+            # again, but only until the moment it disappears for everyone.
+            "Cache-Control": f"private, max-age={seconds_left}, immutable",
+            "X-Content-Type-Options": "nosniff",  # browsers must treat it as exactly this type
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Content-Disposition": f'inline; filename="{name}"',
+        },
+    )
+
+
 # ---------- WebSocket (live events) ----------
 
 def user_for_token(token: str | None) -> User | None:
@@ -327,6 +406,7 @@ def user_for_token(token: str | None) -> User | None:
         user = auth.user_from_token(db, token)
         if user:
             db.expunge(user)
+            storage.maybe_clean(db)  # someone is using Lamma: a good moment to tidy up
         return user
 
 

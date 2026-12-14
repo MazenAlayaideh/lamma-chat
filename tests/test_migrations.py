@@ -86,3 +86,7 @@ def test_upgrading_the_live_database_keeps_everything():
         assert c.execute(text("SELECT DISTINCT conversation_id FROM message")).scalars().all() == [family.id]
         # old messages don't show up as unread
         assert c.execute(text("SELECT DISTINCT last_read_id FROM member")).scalars().all() == [2]
+        # old messages are text messages, and nothing has a file
+        assert c.execute(text("SELECT DISTINCT kind FROM message")).scalars().all() == ["text"]
+        assert c.execute(text("SELECT count(*) FROM mediafile")).scalar() == 0
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
