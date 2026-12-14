@@ -5,33 +5,63 @@ Run:   fastapi dev app/main.py
 Open:  http://127.0.0.1:8000
 """
 import json
+import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, RedirectResponse
-from pydantic import BaseModel
-from sqlmodel import Session, col, select
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlmodel import Session, select
 
-from . import auth
+from . import auth, chats
 from .database import create_tables, engine, get_session
 from .manager import ConnectionManager
-from .models import Message, User
+from .models import User
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
-NO_CACHE = {"Cache-Control": "no-store"}  # never show a cached page after logging out
+NO_STORE = {"Cache-Control": "no-store"}  # never show a cached page after logging out
+TIMEZONE_RULE = re.compile(r"^[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}$")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    create_tables()  # runs once when the server starts
+    create_tables()  # upgrades the database if needed (Alembic)
     yield
 
 
-app = FastAPI(title="Lamma", lifespan=lifespan)
+# The interactive API docs (/docs) are handy locally, but in production they would
+# show strangers a map of every endpoint, so render.yaml sets API_DOCS=false.
+API_DOCS = os.getenv("API_DOCS", "true").lower() == "true"
+
+app = FastAPI(
+    title="Lamma",
+    lifespan=lifespan,
+    docs_url="/docs" if API_DOCS else None,
+    redoc_url="/redoc" if API_DOCS else None,
+    openapi_url="/openapi.json" if API_DOCS else None,
+)
 manager = ConnectionManager()
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def headers(request: Request, call_next):
+    response = await call_next(request)
+    # Lamma is a private family app: ask search engines never to list any page
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"  # always check for a newer version
+    return response
+
+
+@app.get("/robots.txt", include_in_schema=False)
+def robots():
+    return PlainTextResponse("User-agent: *\nDisallow: /\n")
 
 
 # ---------- Who is logged in? ----------
@@ -46,20 +76,28 @@ def current_user(user: User | None = Depends(optional_user)) -> User:
     return user
 
 
+def public_user(user: User, online: bool | None = None) -> dict:
+    data = {"id": user.id, "username": user.username, "display_name": user.display_name,
+            "timezone": user.timezone, "city": user.city}
+    if online is not None:
+        data["online"] = online
+    return data
+
+
 # ---------- Pages ----------
 
 @app.get("/", include_in_schema=False)
-def chat_page(user: User | None = Depends(optional_user)):
+def app_page(user: User | None = Depends(optional_user)):
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    return FileResponse(STATIC_DIR / "index.html", headers=NO_CACHE)
+    return FileResponse(STATIC_DIR / "index.html", headers=NO_STORE)
 
 
 @app.get("/login", include_in_schema=False)
 def login_page(user: User | None = Depends(optional_user)):
     if user is not None:
         return RedirectResponse("/", status_code=303)
-    return FileResponse(STATIC_DIR / "login.html", headers=NO_CACHE)
+    return FileResponse(STATIC_DIR / "login.html", headers=NO_STORE)
 
 
 # ---------- Health check (for Docker and hosting platforms) ----------
@@ -71,15 +109,22 @@ def health():
     return {"status": "ok"}
 
 
-# ---------- REST API: login ----------
+# ---------- REST API: login and your account ----------
 
 class LoginRequest(BaseModel):
     username: str
     password: str
 
 
-def public_user(user: User) -> dict:
-    return {"id": user.id, "username": user.username, "display_name": user.display_name}
+def set_login_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        auth.SESSION_COOKIE,
+        token,
+        max_age=auth.SESSION_DAYS * 24 * 3600,
+        httponly=True,  # JavaScript can't read it, so an XSS bug can't steal it
+        samesite="lax",  # other websites can't send it along with their requests
+        secure=auth.COOKIE_SECURE,  # HTTPS only, once deployed
+    )
 
 
 @app.post("/api/login")
@@ -96,15 +141,7 @@ def login(body: LoginRequest, response: Response, db: Session = Depends(get_sess
         raise HTTPException(status_code=401, detail="Wrong username or password.")
 
     auth.login_limiter.reset(key)
-    token = auth.start_session(db, user)
-    response.set_cookie(
-        auth.SESSION_COOKIE,
-        token,
-        max_age=auth.SESSION_DAYS * 24 * 3600,
-        httponly=True,  # JavaScript can't read it, so an XSS bug can't steal it
-        samesite="lax",  # other websites can't send it along with their requests
-        secure=auth.COOKIE_SECURE,  # HTTPS only, once deployed
-    )
+    set_login_cookie(response, auth.start_session(db, user))
     return public_user(user)
 
 
@@ -122,49 +159,175 @@ def me(user: User = Depends(current_user)):
     return public_user(user)
 
 
-# ---------- REST API: messages ----------
+class ProfileUpdate(BaseModel):
+    timezone: str | None = Field(default=None, max_length=64)
+    city: str | None = Field(default=None, max_length=40)
 
-@app.get("/api/messages")
-def get_messages(
+
+@app.patch("/api/me")
+async def update_me(body: ProfileUpdate, user: User = Depends(current_user)):
+    """Your phone's time zone (sent automatically) and your city (shown to others)."""
+    if body.timezone is not None and not TIMEZONE_RULE.match(body.timezone):
+        raise HTTPException(status_code=422, detail="That's not a time zone.")
+
+    def work():
+        with Session(engine) as db:
+            me = db.get(User, user.id)
+            if body.timezone is not None:
+                me.timezone = body.timezone
+            if body.city is not None:
+                me.city = body.city.strip() or None
+            db.add(me)
+            db.commit()
+            db.refresh(me)
+            return public_user(me)
+
+    data = await run_in_threadpool(work)
+    # Everyone's screen shows your city and local time, so tell them it changed
+    await manager.send_to_everyone({"type": "user", "user": {**data, "online": True}})
+    return data
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@app.post("/api/me/password")
+def change_password(body: PasswordChange, response: Response, user: User = Depends(current_user),
+                    db: Session = Depends(get_session)):
+    key = "password:" + user.username
+    if auth.login_limiter.is_blocked(key):
+        raise HTTPException(status_code=429, detail="Too many wrong tries. Wait 15 minutes.")
+    if not auth.verify_password(user.password_hash, body.current_password):
+        auth.login_limiter.record_failure(key)
+        raise HTTPException(status_code=400, detail="Your current password isn't right.")
+    try:
+        auth.set_password(db, user, body.new_password)  # also logs out every other device
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+    auth.login_limiter.reset(key)
+    set_login_cookie(response, auth.start_session(db, user))  # keep this device logged in
+    return {"ok": True}
+
+
+@app.get("/api/users")
+def users(user: User = Depends(current_user), db: Session = Depends(get_session)):
+    """Everyone you can chat with."""
+    online = manager.online_ids()
+    rows = db.exec(select(User).where(User.id != user.id).order_by(User.display_name)).all()
+    return [public_user(u, online=u.id in online) for u in rows]
+
+
+# ---------- REST API: chats ----------
+
+def chat_errors(fn):
+    try:
+        return fn()
+    except chats.NotAllowed:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+class NewConversation(BaseModel):
+    kind: str  # "direct" or "group"
+    user_id: int | None = None  # direct
+    title: str | None = None  # group
+    member_ids: list[int] = []  # group
+
+
+class GroupUpdate(BaseModel):
+    title: str
+
+
+class AddMembers(BaseModel):
+    user_ids: list[int]
+
+
+@app.get("/api/conversations")
+def list_conversations(user: User = Depends(current_user), db: Session = Depends(get_session)):
+    return chats.list_conversations(db, user)
+
+
+@app.post("/api/conversations")
+async def new_conversation(body: NewConversation, user: User = Depends(current_user)):
+    def work():
+        with Session(engine) as db:
+            if body.kind == "direct":
+                if body.user_id is None:
+                    raise ValueError("Choose who to chat with.")
+                conv = chats.open_direct(db, user, body.user_id)
+            elif body.kind == "group":
+                conv = chats.create_group(db, user, body.title or "", body.member_ids)
+            else:
+                raise ValueError("Unknown kind of chat.")
+            return chats.describe(db, conv, user), chats.member_ids(db, conv.id)
+
+    described, members = await run_in_threadpool(chat_errors, work)
+    await manager.send_to(members, {"type": "conversation", "conversation_id": described["id"]})
+    return described
+
+
+@app.patch("/api/conversations/{conversation_id}")
+async def rename(conversation_id: int, body: GroupUpdate, user: User = Depends(current_user)):
+    def work():
+        with Session(engine) as db:
+            conv = chats.rename_group(db, conversation_id, user, body.title)
+            return chats.describe(db, conv, user), chats.member_ids(db, conv.id)
+
+    described, members = await run_in_threadpool(chat_errors, work)
+    await manager.send_to(members, {"type": "conversation", "conversation_id": conversation_id})
+    return described
+
+
+@app.post("/api/conversations/{conversation_id}/members")
+async def add_members(conversation_id: int, body: AddMembers, user: User = Depends(current_user)):
+    def work():
+        with Session(engine) as db:
+            conv = chats.add_members(db, conversation_id, user, body.user_ids)
+            return chats.describe(db, conv, user), chats.member_ids(db, conversation_id)
+
+    described, members = await run_in_threadpool(chat_errors, work)
+    await manager.send_to(members, {"type": "conversation", "conversation_id": conversation_id})
+    return described
+
+
+@app.delete("/api/conversations/{conversation_id}/members/me")
+async def leave(conversation_id: int, user: User = Depends(current_user)):
+    def work():
+        with Session(engine) as db:
+            chats.leave_group(db, conversation_id, user)
+            return chats.member_ids(db, conversation_id)
+
+    remaining = await run_in_threadpool(chat_errors, work)
+    await manager.send_to(remaining + [user.id], {"type": "conversation", "conversation_id": conversation_id})
+    return {"ok": True}
+
+
+@app.get("/api/conversations/{conversation_id}/messages")
+def messages(
+    conversation_id: int,
     after_id: int | None = None,
+    before_id: int | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
-    """Chat history.
-
-    - no after_id  -> the newest `limit` messages (when the page first opens)
-    - after_id=N   -> messages newer than N, oldest first (to catch up after a reconnect)
-    """
-    if after_id is None:
-        query = select(Message).order_by(col(Message.id).desc()).limit(limit)
-        rows = list(reversed(db.exec(query).all()))
-    else:
-        query = (
-            select(Message)
-            .where(col(Message.id) > after_id)
-            .order_by(col(Message.id))
-            .limit(limit)
-        )
-        rows = db.exec(query).all()
+    """Chat history. No ids: the newest messages. after_id: what you missed while
+    offline. before_id: older messages, when you scroll up."""
+    rows = chat_errors(lambda: chats.get_messages(db, conversation_id, user, after_id, before_id, limit))
     return [m.to_public() for m in rows]
 
 
-# ---------- WebSocket (live chat) ----------
+# ---------- WebSocket (live events) ----------
 
-def user_for_token(token: str | None) -> tuple[int, str] | None:
+def user_for_token(token: str | None) -> User | None:
     with Session(engine) as db:
         user = auth.user_from_token(db, token)
-        return (user.id, user.display_name) if user else None
-
-
-def save_message(user_id: int, sender: str, text: str) -> Message:
-    with Session(engine) as db:
-        msg = Message(user_id=user_id, sender=sender, text=text)
-        db.add(msg)
-        db.commit()
-        db.refresh(msg)
-        return msg
+        if user:
+            db.expunge(user)
+        return user
 
 
 def same_origin(ws: WebSocket) -> bool:
@@ -175,39 +338,61 @@ def same_origin(ws: WebSocket) -> bool:
     return origin is None or urlparse(origin).netloc == ws.headers.get("host")
 
 
-def system_event(text: str) -> dict:
-    return {"type": "system", "text": text}
+def handle_event(user: User, data: dict):
+    """Does the database part of one event from a browser. Returns (who to tell, what to send)."""
+    kind = data.get("type")
+    try:
+        conversation_id = int(data.get("conversation_id"))
+    except (TypeError, ValueError):
+        return None
+    with Session(engine) as db:
+        try:
+            if kind == "chat":
+                text = str(data.get("text", "")).strip()[:2000]
+                if not text:
+                    return None
+                msg = chats.save_message(db, conversation_id, user, text)
+                return chats.member_ids(db, conversation_id), {"type": "message", "message": msg.to_public()}
+            if kind == "read":
+                value = chats.mark_read(db, conversation_id, user, int(data.get("message_id", 0)))
+                return chats.member_ids(db, conversation_id), {
+                    "type": "read", "conversation_id": conversation_id, "user_id": user.id, "message_id": value}
+            if kind == "typing":
+                chats.require_member(db, conversation_id, user.id)
+                others = [u for u in chats.member_ids(db, conversation_id) if u != user.id]
+                return others, {"type": "typing", "conversation_id": conversation_id,
+                                "user_id": user.id, "name": user.display_name}
+        except (chats.NotAllowed, ValueError):
+            return None
+    return None
 
 
 @app.websocket("/ws")
-async def chat(ws: WebSocket):
-    found = await run_in_threadpool(user_for_token, ws.cookies.get(auth.SESSION_COOKIE))
-    if found is None or not same_origin(ws):
+async def live(ws: WebSocket):
+    user = await run_in_threadpool(user_for_token, ws.cookies.get(auth.SESSION_COOKIE))
+    if user is None or not same_origin(ws):
         await ws.close(code=1008)  # 1008 = policy violation (not allowed)
         return
-    user_id, name = found
 
-    await manager.connect(ws)
-    await manager.broadcast(system_event(f"{name} joined"))
+    if await manager.connect(user.id, ws):
+        await manager.send_to_everyone({"type": "presence", "user_id": user.id, "online": True})
     try:
         while True:
-            # Browser sends JSON like {"type": "chat", "text": "hello"}
+            # Browser sends JSON like {"type": "chat", "conversation_id": 3, "text": "hello"}
             try:
                 data = json.loads(await ws.receive_text())
             except json.JSONDecodeError:
                 continue  # ignore garbage instead of crashing
-            if not isinstance(data, dict) or data.get("type") != "chat":
-                continue  # includes "ping": the page's keep-awake heartbeat
-            text = str(data.get("text", "")).strip()[:2000]
-            if not text:
-                continue
-
-            # The database call is blocking, so run it in a thread
-            # to keep the server free for other people's messages.
-            msg = await run_in_threadpool(save_message, user_id, name, text)
-            await manager.broadcast(msg.to_public())
+            if not isinstance(data, dict) or data.get("type") == "ping":
+                continue  # "ping": the page's keep-awake heartbeat
+            # Database work is blocking, so it runs in a thread and the
+            # server stays free for everyone else's messages.
+            result = await run_in_threadpool(handle_event, user, data)
+            if result:
+                recipients, event = result
+                await manager.send_to(recipients, event)
     except WebSocketDisconnect:
         pass
     finally:
-        manager.disconnect(ws)
-        await manager.broadcast(system_event(f"{name} left"))
+        if manager.disconnect(user.id, ws):
+            await manager.send_to_everyone({"type": "presence", "user_id": user.id, "online": False})

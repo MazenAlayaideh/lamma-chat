@@ -47,8 +47,9 @@ def client():
 class Browser:
     """One logged-in person. Shares the test client but sends their own login cookie."""
 
-    def __init__(self, client: TestClient, token: str) -> None:
+    def __init__(self, client: TestClient, token: str, user_id: int) -> None:
         self.client = client
+        self.user_id = user_id
         self.headers = {"cookie": f"{auth.SESSION_COOKIE}={token}"}
 
     def get(self, url: str, **kwargs):
@@ -57,22 +58,34 @@ class Browser:
     def post(self, url: str, **kwargs):
         return self.client.post(url, headers=self.headers, **kwargs)
 
+    def patch(self, url: str, **kwargs):
+        return self.client.patch(url, headers=self.headers, **kwargs)
+
+    def delete(self, url: str, **kwargs):
+        return self.client.delete(url, headers=self.headers, **kwargs)
+
     def websocket(self, extra_headers: dict | None = None):
         return self.client.websocket_connect("/ws", headers={**self.headers, **(extra_headers or {})})
 
 
-def logged_in(client: TestClient, username: str, display_name: str) -> Browser:
+def login_as(client: TestClient, username: str, display_name: str) -> Browser:
     user = make_user(username, display_name)
     with Session(engine) as db:
         token = auth.start_session(db, user)
-    return Browser(client, token)
+    return Browser(client, token, user.id)
+
+
+@pytest.fixture
+def logged_in(client):
+    """Make more logged-in people: logged_in("omar", "Omar")."""
+    return lambda username, display_name: login_as(client, username, display_name)
 
 
 @pytest.fixture
 def mazen(client) -> Browser:
-    return logged_in(client, "mazen", "Mazen")
+    return login_as(client, "mazen", "Mazen")
 
 
 @pytest.fixture
 def mama(client) -> Browser:
-    return logged_in(client, "mama", "Mama")
+    return login_as(client, "mama", "Mama")

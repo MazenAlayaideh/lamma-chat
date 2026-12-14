@@ -17,7 +17,7 @@ RUN pip install -r requirements.txt
 # Then the code
 COPY app ./app
 COPY static ./static
-COPY manage.py .
+COPY manage.py alembic.ini ./
 
 # Don't run as root: if someone ever broke into the app, they'd get very little.
 RUN useradd --create-home --uid 10001 lamma

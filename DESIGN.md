@@ -127,6 +127,10 @@ usernames exist (prevents **user enumeration**).
 - **WebSocket:** login and same-origin required.
 - **Input limits:** usernames 2–30 characters, messages up to 2000.
 - **Secrets stay off GitHub:** `.gitignore` covers the database (real family messages) and `.env`.
+- **Low profile:** every response asks search engines not to list it (`X-Robots-Tag: noindex`,
+  a `robots.txt` that disallows everything, and a robots meta tag), and the interactive API docs
+  (`/docs`, `/openapi.json`) are turned off in production, so strangers don't get a map of the API.
+  The address isn't secret, but there's nothing to find without an account.
 
 ## 10. Testing
 

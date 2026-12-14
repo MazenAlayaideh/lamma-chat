@@ -2,7 +2,8 @@
 
 *Lamma (لمّة) is the Levantine Arabic word for the family getting together.*
 
-**Live:** https://lamma-chat-vue4.onrender.com (invite-only; the first visit after a quiet period takes about a minute to wake up)
+**Live:** deployed on Render + Neon. The address is shared privately with family, and the site
+asks search engines not to list it.
 
 A real-time chat web app I built so I can talk with my family between **Germany** and **Jordan**.
 Messages arrive instantly over **WebSockets**, history is loaded through a **REST API**, everything
@@ -121,8 +122,8 @@ Tests use a temporary SQLite database. To run them against PostgreSQL instead, s
 | GET | `/api/messages?after_id=123` | messages newer than id 123 (catch-up after reconnect) |
 | WS | `/ws` | live connection: send `{"type": "chat", "text": "..."}`, receive new messages |
 
-Everything except login and `GET /api/health` needs the login cookie. The browser also sends
-`{"type": "ping"}` over the WebSocket every 4 minutes to keep the connection (and a free server) awake. Interactive API docs: http://127.0.0.1:8000/docs
+Everything except login, `GET /api/health` and `GET /robots.txt` needs the login cookie. The browser also sends
+`{"type": "ping"}` over the WebSocket every 4 minutes to keep the connection (and a free server) awake. Interactive API docs: http://127.0.0.1:8000/docs (turned off in production with `API_DOCS=false`)
 
 ## Roadmap
 

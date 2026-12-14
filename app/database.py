@@ -5,7 +5,7 @@ DATABASE_URL environment variable changes - the rest of the code stays the same.
 """
 import os
 
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, create_engine
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./lamma.db")
 
@@ -30,9 +30,10 @@ else:
 
 
 def create_tables() -> None:
-    from . import models  # noqa: F401  (makes sure every table is registered)
+    """Upgrade the database to the newest structure (Alembic migrations)."""
+    from .migrate import run_migrations
 
-    SQLModel.metadata.create_all(engine)
+    run_migrations()
 
 
 def get_session():

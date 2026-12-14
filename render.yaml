@@ -14,3 +14,5 @@ services:
         sync: false
       - key: COOKIE_SECURE # the site is HTTPS-only on Render
         value: "true"
+      - key: API_DOCS # hide /docs from strangers in production
+        value: "false"

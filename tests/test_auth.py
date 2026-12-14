@@ -20,7 +20,7 @@ def test_chat_page_redirects_to_login(client):
 
 
 def test_api_needs_login(client):
-    assert client.get("/api/messages").status_code == 401
+    assert client.get("/api/conversations").status_code == 401
     assert client.get("/api/me").status_code == 401
 
 
@@ -113,3 +113,22 @@ def test_usernames_are_unique():
     make_user("mama", "Mama")
     with pytest.raises(ValueError):
         make_user("MAMA", "Other Mama")
+
+
+# ---------- Changing your password ----------
+
+def test_change_password(client, mazen):
+    wrong = mazen.post("/api/me/password", json={"current_password": "nope-nope-1234", "new_password": "fresh-start-2026"})
+    assert wrong.status_code == 400
+    short = mazen.post("/api/me/password", json={"current_password": PASSWORD, "new_password": "123"})
+    assert short.status_code == 400
+
+    other_device = login(client, "mazen")  # a second logged-in device
+    other_cookie = other_device.cookies[auth.SESSION_COOKIE]
+    ok = mazen.post("/api/me/password", json={"current_password": PASSWORD, "new_password": "fresh-start-2026"})
+    assert ok.status_code == 200
+    assert "lamma_session=" in ok.headers["set-cookie"]  # this device stays logged in with a new cookie
+
+    client.cookies.clear()
+    assert client.get("/api/me", headers={"cookie": f"{auth.SESSION_COOKIE}={other_cookie}"}).status_code == 401
+    assert login(client, "mazen", "fresh-start-2026").status_code == 200
