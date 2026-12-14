@@ -2,6 +2,8 @@
 
 *Lamma (لمّة) is the Levantine Arabic word for the family getting together.*
 
+**Live:** https://lamma-chat-vue4.onrender.com (invite-only; the first visit after a quiet period takes about a minute to wake up)
+
 A real-time chat web app I built so I can talk with my family between **Germany** and **Jordan**.
 Messages arrive instantly over **WebSockets**, history is loaded through a **REST API**, everything
 is saved in a **database**, and only invited family members can log in.
@@ -62,6 +64,10 @@ database on **Neon** (free PostgreSQL). No credit card needed.
    $env:DATABASE_URL = "<Neon connection string>"
    python manage.py add-user mama "Mama"
    Remove-Item Env:DATABASE_URL
+   ```
+   If Windows Security blocks the database driver, run the same command inside Docker instead:
+   ```powershell
+   docker compose run --rm --no-deps -e "DATABASE_URL=$env:DATABASE_URL" app python manage.py add-user mama "Mama"
    ```
 3. **Render:** New → Blueprint → pick this repo. Render reads `render.yaml` and asks for
    `DATABASE_URL`: paste the Neon connection string → Apply.

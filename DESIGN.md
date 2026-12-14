@@ -198,7 +198,7 @@ free plan, region, health check, environment variables. The secret `DATABASE_URL
   it may sleep, and the first visit after that is slow. That's the honest cost of $0.
   (750 free hours a month covers one service running all month.)
 - *Neon's free plan has limited monthly compute hours, and the database sleeps after 5 idle minutes.*
-  So the health check that Render calls every few seconds does **not** query the database.
+  So the health check that Render calls (every 5 seconds, according to the logs) does **not** query the database.
   Otherwise Neon could never sleep and would run out of free hours mid-month. Pings don't touch
   the database either. `pool_pre_ping` re-tests connections, because a sleeping database drops them.
 - *Neon's pooled connection runs through PgBouncer in transaction mode.* psycopg's automatic
@@ -206,6 +206,9 @@ free plan, region, health check, environment variables. The secret `DATABASE_URL
   The test suite passes through a real PgBouncer in strict transaction mode.
 - *Render's free plan has no shell,* so accounts are created from my PC by running `manage.py`
   against the Neon database (set `DATABASE_URL` for one command, then unset it).
+  On my Windows PC, Smart App Control blocked the database driver's bundled `libpq` DLL because
+  Windows couldn't verify its publisher. Instead of weakening Windows security, I ran the same
+  command inside the Linux container (`docker compose run --no-deps ...`). Docker paid off twice.
 - *The port is chosen by the platform:* the container listens on `$PORT` (Render uses 10000,
   locally it's 8000).
 - *The cookie is `Secure` in production* (`COOKIE_SECURE=true` in `render.yaml`): only sent over HTTPS.
